@@ -1,0 +1,18 @@
+[package]
+name = "cekbekas-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "CLI cekbekas: jalankan pemeriksaan dan verifikasi laporan"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "cekbekas"
+path = "src/main.rs"
+
+[dependencies]
+cekbekas-core = { path = "../cekbekas-core" }

@@ -1,0 +1,15 @@
+[package]
+name = "cekbekas-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Rule engine + parsers for cekbekas: verifiable used-laptop findings"
+
+[lints]
+workspace = true
+
+[dependencies]
+
+[dev-dependencies]

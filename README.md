@@ -3,9 +3,10 @@
 **Alat periksa laptop bekas: bukan "skor kesehatan", tapi daftar inkonsistensi
 yang bisa kamu buktikan sendiri ke penjual.**
 
-> Status: **v0.1 belum rilis — desain selesai, implementasi dimulai.**
-> repo ini sekarang berisi spesifikasi + fixture dari mesin nyata. Jangan pakai
-> untuk transaksi apa pun sampai bagian "Rilis" di bawah terisi.
+> Status: **v0.1 belum rilis — mesin inti + CLI baterai sudah jalan dan teruji.**
+> Bisa dibangun dan dijalankan hari ini (`cargo test` → 58 test hijau, `clippy`
+> bersih). Modul storage/firmware/input masih di roadmap. Jangan pakai untuk
+> transaksi uang sampai bagian "Rencana rilis" di bawah terisi semua.
 
 ---
 
@@ -63,11 +64,51 @@ Tiga prinsip yang membedakan:
   dump SPI 12 MB. **Dump penuh tidak di-commit** (12 MB, dan berisi data
   platform); potongan ini cukup untuk parser test dan CI.
 
+## Bangun dan jalankan
+
+Butuh Rust stable. Di Windows, build default (MSVC) langsung jalan kalau Visual
+Studio Build Tools terpasang:
+
+```bash
+cargo test
+cargo build --release
+./target/release/cekbekas.exe battery --report fixtures/battery-report.xml --age-years 5.5
+./target/release/cekbekas.exe verify laporan.txt
+```
+
+Tanpa MSVC (mis. hanya llvm-mingw), pakai target `x86_64-pc-windows-gnullvm` dan
+arahkan linker lewat `.cargo/config.toml` lokal — file itu sengaja **tidak**
+di-commit karena berisi path absolut mesin pengembang:
+
+```toml
+[target.x86_64-pc-windows-gnullvm]
+linker = "C:\\path\\ke\\llvm-mingw\\bin\\x86_64-w64-mingw32-clang.exe"
+ar     = "C:\\path\\ke\\llvm-mingw\\bin\\llvm-ar.exe"
+```
+
+### Perintah yang ada sekarang
+
+| Perintah | Guna |
+|---|---|
+| `cekbekas battery --report <battery.xml> [--age-years N]` | analisis `powercfg /batteryreport /xml`, hasilkan laporan ber-digest |
+| `cekbekas run [--report <battery.xml>]` | jalankan semua modul yang tersedia di mesin ini |
+| `cekbekas verify <laporan.txt>` | cek apakah laporan masih utuh (exit 1 kalau diubah) |
+| `--fail-on info\|notice\|warn\|critical` | jadikan temuan ≥ ambang sebagai exit code 1 (untuk gerbang CI) |
+
+Contoh keluaran nyata ada di `docs/FINDINGS.md` §5 (studi kasus RedmiBook).
+
 ## Rencana rilis
 
-- v0.1: baterai + identitas + laporan JSON ber-hash + `verify`
+- v0.1: baterai + identitas + laporan ber-digest + `verify` ← **inti sudah jalan**
 - v0.2: firmware (deteksi kunci BIOS) + keyboard phantom-repeat
 - v0.3: storage SMART
+
+## Cara kerja laporan ber-digest
+
+Tiap laporan diakhiri baris `digest: sha256:...` yang dihitung dari seluruh teks
+laporan (tanpa baris digest itu sendiri). Siapa pun bisa memverifikasi tanpa
+mempercayai aplikasi: `cekbekas verify laporan.txt`. Mengubah satu karakter
+membuat verifikasi gagal — sudah diuji sebagai test integrasi (`tampering`).
 
 ## Lisensi
 

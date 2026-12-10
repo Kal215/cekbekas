@@ -1,6 +1,8 @@
 target/
 **/*.rs.bk
 *.pdb
+# konfigurasi linker lokal (path absolut mesin pengembang), bukan bagian produk
+.cargo/
 # jangan pernah commit dump penuh atau data platform
 *.bin
 !fixtures/evsa_insyde_redmibook_slices.bin

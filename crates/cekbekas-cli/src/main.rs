@@ -1,0 +1,273 @@
+//! CLI `cekbekas`.
+//!
+//! v0.1 punya perintah yang sudah berfungsi penuh tanpa API Windows:
+//!
+//! - `cekbekas battery --report <file.xml>` — analisis laporan `powercfg`,
+//!   bisa dijalankan dengan fixture di mesin apa pun.
+//! - `cekbekas verify <report>` — hitung ulang digest laporan.
+//!
+//! Perintah `run` (probe langsung ke hardware) menyusul; sengaja dipisah supaya
+//! core-nya bisa dites di CI Linux tanpa Windows.
+
+mod probe;
+mod report;
+mod sha256;
+
+use cekbekas_core::model::{ModuleId, ModuleReport, ModuleStatus};
+use cekbekas_core::rules::battery::{self, BatteryContext};
+use cekbekas_core::sources::battery_report;
+use report::{Machine, ModuleSection, Report};
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(cmd) = args.first().map(String::as_str) else {
+        usage();
+        return ExitCode::from(2);
+    };
+
+    match cmd {
+        "battery" => cmd_battery(&args[1..]),
+        "verify" => cmd_verify(&args[1..]),
+        "run" => probe::run_all(&args[1..]),
+        "-h" | "--help" | "help" => {
+            usage();
+            ExitCode::SUCCESS
+        }
+        "-V" | "--version" => {
+            println!("cekbekas {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        other => {
+            eprintln!("perintah tidak dikenal: {other}");
+            usage();
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn usage() {
+    println!(
+        "cekbekas {} — periksa laptop bekas, dengan bukti yang bisa diverifikasi
+
+PEMAKAIAN
+    cekbekas battery --report <file.xml>    analisis laporan powercfg /batteryreport
+    cekbekas battery --report <file.xml> --age-years 5.5
+    cekbekas run [--redact]                 jalankan semua probe di mesin ini (Windows)
+    cekbekas verify <report>                hitung ulang digest laporan
+    cekbekas --help                         bantuan ini
+
+CONTOH
+    powercfg /batteryreport /output batt.xml /xml
+    cekbekas battery --report batt.xml --age-years 5.5
+
+CATATAN
+    Perintah `battery` tidak butuh Windows API dan bisa dipakai di sistem apa pun,
+    sehingga laporan orang lain bisa dianalisis ulang di mesin Anda.",
+        env!("CARGO_PKG_VERSION")
+    );
+}
+
+fn cmd_battery(args: &[String]) -> ExitCode {
+    let mut path: Option<&str> = None;
+    let mut age_years: Option<f64> = None;
+    let mut fail_on: Option<cekbekas_core::Severity> = None;
+    let mut machine = Machine::default();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--report" | "-r" => {
+                i += 1;
+                path = args.get(i).map(String::as_str);
+            }
+            "--age-years" => {
+                i += 1;
+                age_years = args.get(i).and_then(|s| s.parse().ok());
+            }
+            "--fail-on" => {
+                i += 1;
+                let Some(sev) = args.get(i).map(String::as_str).and_then(parse_severity) else {
+                    eprintln!("--fail-on butuh salah satu: info, notice, warn, critical");
+                    return ExitCode::from(2);
+                };
+                fail_on = Some(sev);
+            }
+            "--bios-date" => {
+                i += 1;
+                machine.bios_date = args.get(i).cloned().unwrap_or_default();
+            }
+            "--bios-version" => {
+                i += 1;
+                machine.bios_version = args.get(i).cloned().unwrap_or_default();
+            }
+            "--model" => {
+                i += 1;
+                machine.model = args.get(i).cloned().unwrap_or_default();
+            }
+            "--os-install-date" => {
+                i += 1;
+                machine.os_install_date = args.get(i).cloned().unwrap_or_default();
+            }
+            other => {
+                eprintln!("argumen tidak dikenal: {other}");
+                return ExitCode::from(2);
+            }
+        }
+        i += 1;
+    }
+
+    let Some(path) = path else {
+        eprintln!("butuh --report <file.xml>");
+        return ExitCode::from(2);
+    };
+
+    let xml = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("tidak bisa membaca {path}: {e}");
+            return ExitCode::from(2);
+        }
+    };
+
+    let parsed = match battery_report::parse(&xml) {
+        Ok(p) => p,
+        Err(e) => {
+            let rep = ModuleReport::new(
+                ModuleId::Battery,
+                ModuleStatus::Unavailable {
+                    reason: e.to_string(),
+                },
+                Vec::new(),
+            );
+            return print_report(machine, &rep, None, fail_on);
+        }
+    };
+
+    let Some(info) = parsed.primary() else {
+        eprintln!("laporan tidak berisi baterai");
+        return ExitCode::from(1);
+    };
+
+    let findings = battery::evaluate(
+        info,
+        BatteryContext {
+            device_age_years: age_years,
+        },
+    );
+    let worst = report::worst_severity(&findings.iter().collect::<Vec<_>>());
+    let rep = ModuleReport::new(ModuleId::Battery, ModuleStatus::Ok, findings);
+    print_report(machine, &rep, worst, fail_on)
+}
+
+fn parse_severity(s: &str) -> Option<cekbekas_core::Severity> {
+    match s {
+        "info" => Some(cekbekas_core::Severity::Info),
+        "notice" => Some(cekbekas_core::Severity::Notice),
+        "warn" => Some(cekbekas_core::Severity::Warn),
+        "critical" => Some(cekbekas_core::Severity::Critical),
+        _ => None,
+    }
+}
+
+/// Cetak laporan, lalu tentukan exit code dari tingkat keparahan tertinggi.
+///
+/// `--fail-on warn` membuat perintah ini bisa dipakai di script: exit 1 bila ada
+/// temuan `warn` atau lebih tinggi, sehingga pemeriksaan bisa diotomatiskan
+/// (misal di gerbang penerimaan unit bekas).
+fn print_report(
+    machine: Machine,
+    module: &ModuleReport,
+    worst: Option<cekbekas_core::Severity>,
+    fail_on: Option<cekbekas_core::Severity>,
+) -> ExitCode {
+    let r = Report::new(
+        now_rfc3339(),
+        machine,
+        vec![ModuleSection::from_report(module)],
+    );
+    print!("{}", r.render_text());
+
+    match (fail_on, worst) {
+        (Some(threshold), Some(w)) if w >= threshold => ExitCode::from(1),
+        _ => ExitCode::SUCCESS,
+    }
+}
+
+fn cmd_verify(args: &[String]) -> ExitCode {
+    let Some(path) = args.first() else {
+        eprintln!("butuh: cekbekas verify <report>");
+        return ExitCode::from(2);
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        eprintln!("tidak bisa membaca {path}");
+        return ExitCode::from(2);
+    };
+
+    let Some((claimed, actual)) = Report::verify_text(&text) else {
+        eprintln!("laporan tidak memuat baris digest");
+        return ExitCode::from(1);
+    };
+
+    if claimed == actual {
+        println!("OK  utuh: {claimed}");
+        ExitCode::SUCCESS
+    } else {
+        println!("GAGAL  laporan sudah diubah atau tidak utuh");
+        println!("  tercatat: {claimed}");
+        println!("  dihitung: {actual}");
+        ExitCode::from(1)
+    }
+}
+
+fn now_rfc3339() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let (y, m, d, hh, mm) = civil_from_epoch(secs);
+    format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}Z")
+}
+
+/// Versi publik dari [`now_rfc3339`] untuk dipakai modul probe.
+pub(crate) fn now_rfc3339_pub() -> String {
+    now_rfc3339()
+}
+
+/// Konversi epoch detik ke tanggal kalender UTC (algoritma Howard Hinnant).
+///
+/// Semua cast di sini aman karena input dibatasi ke rentang yang masuk akal:
+/// tahun 1..=9999, bulan 1..=12, hari 1..=31.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+fn civil_from_epoch(secs: u64) -> (i64, u32, u32, u32, u32) {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hh = (rem / 3600) as u32;
+    let mm = ((rem % 3600) / 60) as u32;
+
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = if m <= 2 { y + 1 } else { y };
+    (y, m, d, hh, mm)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn epoch_conversion_matches_known_dates() {
+        assert_eq!(civil_from_epoch(0), (1970, 1, 1, 0, 0));
+        assert_eq!(civil_from_epoch(1_700_000_000), (2023, 11, 14, 22, 13));
+        assert_eq!(civil_from_epoch(1_765_000_000), (2025, 12, 6, 5, 46));
+    }
+}

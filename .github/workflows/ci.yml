@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --all
+
+      # Bukti bahwa fixture nyata benar-benar menghasilkan temuan, bukan cuma
+      # "test hijau". Jalankan binary pada fixture dan pastikan keluarannya
+      # memuat temuan yang diharapkan serta bisa diverifikasi ulang.
+      - name: Smoke test pada fixture nyata
+        shell: bash
+        run: |
+          cargo build --release
+          ./target/release/cekbekas battery \
+            --report fixtures/battery-report.xml \
+            --age-years 5.5 > report.txt
+          ./target/release/cekbekas verify report.txt
+          grep -q "BAT-001" report.txt
+          grep -q "CycleCount = 1" report.txt
+          grep -q "Yang TIDAK diperiksa" report.txt
+
+      - name: Verifikasi menolak laporan yang diubah
+        shell: bash
+        run: |
+          sed 's/6.21%/0.21%/' report.txt > tampered.txt
+          if ./target/release/cekbekas verify tampered.txt; then
+            echo "::error::verify menerima laporan yang sudah diubah"
+            exit 1
+          else
+            echo "OK: perubahan terdeteksi"
+          fi
