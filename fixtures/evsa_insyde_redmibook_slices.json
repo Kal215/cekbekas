@@ -1,0 +1,36 @@
+{
+  "source": "RedmiBook 15 TM2039, BIOS RMATG5B1P0305",
+  "note": "5 x 512-byte slices carved around each variable header; full 12MB dump is NOT committed",
+  "slices": [
+    {
+      "header_offset": "0x3177e",
+      "guid_offset": "0x3179e",
+      "name": "Custom",
+      "sha256": "3cf58bac78443cebce94023d2d9be4c54130b55ab414034bba5c50d6df5eea45"
+    },
+    {
+      "header_offset": "0x3353b",
+      "guid_offset": "0x3355b",
+      "name": "InitSetupVariable",
+      "sha256": "f74719d495b9cdbaa014e7a818dceedeba7599d98cb36aca26b6135217929c07"
+    },
+    {
+      "header_offset": "0x33742",
+      "guid_offset": "0x33762",
+      "name": "Setup",
+      "sha256": "d0c0e1ad084c3ff890f13b2332d4bfb17d3852af1946dd308b9a28901e05b018"
+    },
+    {
+      "header_offset": "0xb18d5",
+      "guid_offset": "0xb18f5",
+      "name": "Setup",
+      "sha256": "233734213485a6f104331b6e43dfd632ee39fbed1a6cab4c87359e687fbed96b"
+    },
+    {
+      "header_offset": "0xb5440",
+      "guid_offset": "0xb5460",
+      "name": "Setup",
+      "sha256": "fe986c918d24584975f4754d0c1b2ac7cc3c9bbdff371962e7ad3c2bbef4113f"
+    }
+  ]
+}

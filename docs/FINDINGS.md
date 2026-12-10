@@ -1,0 +1,359 @@
+# FINDINGS.md — Katalog anomali yang dideteksi `cekbekas`
+
+Dokumen ini adalah **spesifikasi produk**, bukan dokumentasi implementasi.
+Setiap anomali di sini harus punya empat hal sebelum boleh masuk kode:
+
+| Field | Arti | Kenapa wajib |
+|---|---|---|
+| **Klaim** | Kalimat yang bisa dibaca orang non-teknis | Ini yang dipakai pembeli saat nego |
+| **Bukti** | Sumber data mentah yang mendukung klaim | Tanpa ini, klaim = fitnah |
+| **Cara verifikasi manual** | Langkah yang bisa diulang pembeli/penjual tanpa aplikasi | **Ini pembeda utama dari tool lain** |
+| **Risiko positif palsu** | Kondisi sah yang bisa memicu klaim yang sama | Menentukan tingkat keyakinan |
+
+**Aturan mati:** tidak ada finding tanpa `how_to_verify`. Kalau sebuah anomali hanya
+bisa dibuktikan oleh aplikasi kita sendiri, itu bukan temuan — itu iklan.
+
+---
+
+## 0. Model data
+
+```
+Finding {
+    id:            &'static str,      // "BAT-001"
+    severity:      Info | Notice | Warn | Critical
+    claim:         String,            // bahasa manusia, 1 kalimat
+    evidence:      Vec<Evidence>,     // sumber + nilai mentah + lokasi
+    confidence:    Low | Medium | High
+    how_to_verify: String,            // langkah manual, bisa dijalankan siapa pun
+    false_positive: String,           // kondisi sah yang menghasilkan klaim sama
+    escalate_if:   Vec<&'static str>, // finding lain yang menaikkan keyakinan
+}
+```
+
+Tiga tingkat keyakinan, dan **tidak boleh dipromosikan tanpa bukti tambahan**:
+
+- **High** — satu sumber otoritatif + konsisten dengan minimal satu sumber lain.
+- **Medium** — satu sumber, tanpa pembanding. Cukup untuk "tanya penjual".
+- **Low** — inferensi (mis. pola tanggal). Hanya untuk "periksa lebih lanjut".
+
+Severity mapping ke keputusan pembeli:
+
+| Severity | Arti praktis |
+|---|---|
+| `Critical` | Mundur, kecuali harga turun drastis |
+| `Warn` | Nego, atau minta komponen diganti dulu |
+| `Notice` | Catat, tapi bukan deal-breaker |
+| `Info` | Konteks, untuk laporan |
+
+---
+
+## 1. BATERAI — `BAT-*`
+
+Sumber: `powercfg /batteryreport /xml` (tanpa admin), fallback `root\WMI`
+(`BatteryStaticData`, `BatteryFullChargedCapacity`, `BatteryCycleCount`).
+
+> Catatan lapangan: di mesin referensi (RedmiBook 15), `BatteryStaticData` **gagal**
+> dengan `Generic failure` walau tanpa admin. Jalur `batteryreport /xml` justru
+> berhasil penuh. Ini alasan fallback chain wajib, bukan opsional.
+
+### BAT-001 — Baterai kemungkinan sudah diganti
+- **Klaim:** "Baterai di laptop ini bukan baterai aslinya, atau penghitung siklusnya pernah di-reset."
+- **Bukti:** `CycleCount` rendah **tidak konsisten** dengan `WearLevel` dan umur perangkat.
+- **Rumus awal:** `expected_cycles ≈ umur_tahun × 250`; jika
+  `CycleCount < 0.2 × expected_cycles` **dan** `WearLevel > 3%` → anomali.
+- **Verifikasi manual:**
+  1. `powercfg /batteryreport` → buka HTML, catat *Design Capacity*, *Full Charge Capacity*, *Cycle Count*.
+  2. Bandingkan dengan tanggal BIOS (`wmic bios get releasedate`) dan tanggal instal Windows (`systeminfo`).
+  3. Buka penutup bawah, cek label baterai: part number, tanggal produksi, dan apakah ada bekas lem/stiker toko.
+- **Risiko positif palsu:** laptop yang memang jarang dipakai tanpa baterai (selalu di charger), atau baterai baru diganti resmi (justru bagus — tapi harus diungkap penjual).
+- **Naikkan keyakinan bila bersama:** `BAT-002`, `BAT-003`, `IDN-001`.
+
+### BAT-002 — Tanggal produksi baterai tidak terbaca
+- **Klaim:** "Baterai tidak melaporkan tanggal produksi — pola umum BMS aftermarket."
+- **Bukti:** `ManufactureDate` kosong **padahal** `Manufacturer` dan `SerialNumber` terisi.
+- **Verifikasi manual:** di `batteryreport` XML/HTML, lihat field *Manufacture Date*. Baterai OEM hampir selalu mengisi ini.
+- **Risiko positif palsu:** firmware OEM tertentu memang tidak mengisi field ini (mis. beberapa unit Xiaomi/Redmi). Karena itu severity maksimum `Notice`, kecuali didukung `BAT-001`.
+
+### BAT-003 — Wear level di luar pola normal untuk kelas perangkat
+- **Klaim:** "Kapasitas baterai tinggal X% dari desain."
+- **Bukti:** `FullChargeCapacity / DesignCapacity`.
+- **Ambang:** `< 70%` → `Warn`; `< 55%` → `Critical`.
+- **Verifikasi manual:** sama dengan `BAT-001` langkah 1. Angka ini juga muncul di *Windows Settings → System → Power & battery*.
+- **Risiko positif palsu:** kalibrasi BMS melenceng (bisa dipulihkan dengan 2–3 siklus penuh).
+
+### BAT-004 — Full charge melebihi design capacity
+- **Klaim:** "Baterai melaporkan kapasitas lebih besar dari desain pabrik — indikasi BMS tidak original atau kalibrasi rusak."
+- **Bukti:** `FullChargeCapacity > DesignCapacity × 1.02`.
+- **Verifikasi manual:** lihat dua angka yang sama di laporan `powercfg`.
+- **Risiko positif palsu:** beberapa BMS memang melaporkan sedikit di atas desain saat sel baru.
+
+### BAT-005 — Ada lompatan kapasitas di riwayat (baterai diganti pada tanggal tertentu)
+- **Klaim:** "Kapasitas baterai naik mendadak pada [tanggal] — tanda penggantian."
+- **Bukti:** `LongTerm`/`CapacityHistory` di `batteryreport` (per minggu), cari kenaikan `> 5%` antar periode.
+- **Verifikasi manual:** buka bagian *Battery capacity history* di HTML report, lihat kolom FULL CHARGE CAPACITY dari minggu ke minggu.
+- **Risiko positif palsu:** kalibrasi ulang juga bisa memunculkan lompatan naik.
+
+### BAT-006 — Runtime nyata jauh di bawah kapasitas yang dilaporkan
+- **Klaim:** "Baterai bilang sehat, tapi daya tahan nyatanya cuma X jam."
+- **Bukti:** `RuntimeEstimates` (AT FULL CHARGE) vs `DesignCapacity` dan kelas perangkat.
+- **Verifikasi manual:** bagian *Battery life estimates* di report + uji 30 menit pemakaian nyata (putar video 50% brightness).
+- **Risiko positif palsu:** beban kerja berbeda; ini indikator, bukan bukti.
+
+---
+
+## 2. STORAGE — `STO-*`
+
+Sumber: SMART via NVMe `IOCTL_STORAGE_QUERY_PROPERTY` / ATA `SMART_RCV_DRIVE_DATA`,
+fallback `smartctl.exe` (bundled), fallback `Get-StorageReliabilityCounter` (butuh admin).
+
+> Catatan lapangan di mesin referensi: `Get-StorageReliabilityCounter` → **PermissionDenied**
+> tanpa elevate; `\\.\PhysicalDrive0` → `ERROR_FILE_NOT_FOUND` karena proses belum elevated;
+> `smartctl` tidak terpasang. Artinya: **identitas drive selalu bisa dibaca**
+> (`Win32_DiskDrive`), **kesehatan drive butuh elevasi**. Ini harus tercermin di UX
+> (badge "butuh admin" per modul), bukan disembunyikan.
+
+### STO-001 — Ada sektor yang sudah dialokasi ulang / pending
+- **Klaim:** "SSD/HDD sudah punya sektor rusak. Data berisiko."
+- **Bukti:** SATA attr `5` (Reallocated_Sector_Ct) `> 0`, attr `197` (Current_Pending_Sector) `> 0`; NVMe `Media and Data Integrity Errors > 0`.
+- **Severity:** `Critical` jika pending > 0, `Warn` jika reallocated > 0.
+- **Verifikasi manual:** CrystalDiskInfo / `smartctl -a`, lihat baris yang sama. Bandingkan angka mentah, bukan cuma status "Good".
+- **Risiko positif palsu:** sangat rendah. Ini salah satu finding paling bisa dipercaya.
+
+### STO-002 — Umur pakai tidak konsisten dengan klaim penjual
+- **Klaim:** "SSD sudah dipakai X jam (≈ Y tahun pemakaian aktif), bukan 'jarang dipakai'."
+- **Bukti:** `Power_On_Hours` (attr 9) atau NVMe `Power On Hours`.
+- **Rumus:** `tahun_aktif ≈ hours / (8 × 250)`.
+- **Verifikasi manual:** CrystalDiskInfo → *Power On Hours*.
+- **Risiko positif palsu:** laptop yang menyala terus sebagai desktop pengganti.
+
+### STO-003 — Penghitung tulis ter-reset / tidak wajar
+- **Klaim:** "Total data tertulis terlalu kecil untuk perangkat seusia ini — counter kemungkinan di-reset."
+- **Bukti:** `Total_LBAs_Written × 512` dibanding `Power_On_Hours`; rasio `< 1 GB/jam` pada drive lama.
+- **Verifikasi manual:** `smartctl -A` → attr 241 (SATA) atau `Data Units Written` (NVMe).
+- **Risiko positif palsu:** perangkat yang benar-benar idle (server standby).
+
+### STO-004 — Drive bukan konfigurasi pabrik
+- **Klaim:** "SSD di unit ini bukan model yang biasa dipasang pabrik untuk seri ini — kemungkinan sudah diganti."
+- **Bukti:** `Win32_DiskDrive.Model` + `Size` vs tabel konfigurasi per model (kurasi manual).
+- **Verifikasi manual:** cek service manual / spesifikasi resmi seri tersebut; lihat label fisik drive.
+- **Risiko positif palsu:** varian regional dan opsi konfigurasi pabrik berbeda-beda.
+
+### STO-005 — Drive kelas rendah dipasang di unit yang dijual sebagai premium
+- **Klaim:** "SSD tanpa DRAM / kelas entry-level, sementara unit diiklankan sebagai versi tinggi."
+- **Bukti:** model drive → lookup tabel kelas (kurasi).
+- **Risiko positif palsu:** OEM memang sering memasang drive murah di seri menengah.
+
+---
+
+## 3. FIRMWARE / BIOS — `FIR-*`
+
+Sumber: `GetFirmwareEnvironmentVariableW` (butuh admin), `Win32_BIOS`, `Confirm-SecureBootUEFI`
+(butuh admin), parsing EVSA dari dump.
+
+> Catatan lapangan: tanpa elevasi, `GetFirmwareEnvironmentVariableW` → **err 1314**
+> (`ERROR_PRIVILEGE_NOT_HELD`) dan `Confirm-SecureBootUEFI` → *Access was denied*.
+> Modul ini **wajib** minta elevate, dan harus menjelaskan kenapa.
+
+### FIR-001 — BIOS terkunci password supervisor/user
+- **Klaim:** "BIOS unit ini terkunci password. Lu nggak akan bisa ubah setting firmware, dan itu masalah kalau mau install OS atau ganti boot mode."
+- **Bukti:** flag password di variable `Setup` (Insyde: GUID `A04A27F4-DF00-4D42-B552-39511302113D`) atau keberadaan variable password vendor; dikuatkan oleh `Setup` yang read-only.
+- **Severity:** `Critical` untuk pembeli (alasan paling sah untuk mundur).
+- **Verifikasi manual:** masuk BIOS (F2/Del saat boot), coba buka menu Security → apakah diminta password? Coba ubah satu setting lalu simpan (F10) → apakah ditolak?
+- **Risiko positif palsu:** hampir nol. Ini biner: terkunci atau tidak.
+- **Catatan etika:** tool **hanya mendeteksi**. Tidak ada fitur membuka/menghapus password di repo ini.
+
+### FIR-002 — Secure Boot mati / key sudah dihapus (indikasi ex-refurbish)
+- **Klaim:** "Secure Boot tidak aktif dan key-nya kosong — pola unit yang pernah di-reset pabrik/toko."
+- **Bukti:** `Confirm-SecureBootUEFI` = False, `SetupMode` = 1, `PK` tidak ada.
+- **Verifikasi manual:** `msinfo32` → *Secure Boot State*; atau masuk BIOS → tab Security.
+- **Risiko positif palsu:** banyak pengguna sengaja mematikan untuk Linux/dual-boot.
+
+### FIR-003 — Tanggal BIOS terlalu tua untuk model yang diklaim
+- **Klaim:** "BIOS versi [x], rilis [tahun]. Model ini dirilis [tahun]. Kemungkinan unit stok lama atau board ganti."
+- **Bukti:** `Win32_BIOS.ReleaseDate`, `SMBIOSBIOSVersion`, `Win32_BaseBoard.Product`.
+- **Verifikasi manual:** `wmic bios get releasedate,smbiosbiosversion`; bandingkan dengan halaman driver resmi pabrikan.
+- **Risiko positif palsu:** pabrikan memang jarang merilis update BIOS.
+
+### FIR-004 — Firmware bukan versi terakhir untuk model ini
+- **Klaim:** "Ada update BIOS lebih baru; unit ini belum di-update."
+- **Bukti:** versi terpasang vs tabel versi terakhir (kurasi manual per model).
+- **Risiko positif palsu:** update terbaru bisa bermasalah; bukan selalu berarti buruk.
+
+### FIR-005 — UUID/SMBIOS tidak wajar
+- **Klaim:** "UUID sistem kosong atau generik — board kemungkinan sudah diganti atau firmware di-flash ulang."
+- **Bukti:** `Win32_ComputerSystemProduct.UUID` = semua nol / semua F / sama dengan pola default.
+- **Verifikasi manual:** `wmic csproduct get uuid`.
+- **Risiko positif palsu:** whitebox/rakitan memang sering begitu.
+
+---
+
+## 4. IDENTITAS & KONSISTENSI — `IDN-*`
+
+Sumber: `Win32_ComputerSystem`, `Win32_BaseBoard`, `Win32_SystemEnclosure`,
+`Win32_PhysicalMemory`, `Win32_Processor`, `SoftwareLicensingService`.
+
+### IDN-001 — Windows di-install ulang setelah sekian lama
+- **Klaim:** "Windows baru dipasang [tanggal]; BIOS dari [tanggal]. Unit ini sudah di-refresh penjual."
+- **Bukti:** `Win32_OperatingSystem.InstallDate` vs `Win32_BIOS.ReleaseDate`.
+- **Severity:** `Info` (normal untuk reseller), tapi **jadi penting** bila digabung `BAT-001`/`STO-004`: pola "unit di-refresh untuk dijual".
+- **Verifikasi manual:** `systeminfo` → *Original Install Date*; `systeminfo` → *BIOS Version*.
+
+### IDN-002 — Serial number placeholder
+- **Klaim:** "Serial number sistem masih placeholder pabrik — board kemungkinan diganti."
+- **Bukti:** nilai seperti `To be filled by O.E.M.`, `Default string`, `System Serial Number`, `0123456789`, kosong.
+- **Verifikasi manual:** cocokkan dengan stiker di bodi bawah laptop.
+
+### IDN-003 — Serial di software ≠ serial di bodi
+- **Klaim:** "Serial di sistem beda dengan yang tertera di bodi — board atau casing sudah ditukar."
+- **Bukti:** `Win32_BIOS.SerialNumber` / `Win32_BaseBoard.SerialNumber` vs input manual pengguna (foto stiker).
+- **Verifikasi manual:** foto stiker bawah + `wmic bios get serialnumber`.
+- **Catatan:** butuh input manusia — jangan pernah menebak.
+
+### IDN-004 — Model string tidak konsisten antar field
+- **Klaim:** "Nama model di sistem tidak cocok dengan SKU/baseboard."
+- **Bukti:** `Win32_ComputerSystem.Model` vs `SystemSKUNumber` vs `Win32_BaseBoard.Product`.
+- **Verifikasi manual:** `wmic computersystem get model,manufacturer`; `wmic baseboard get product`.
+
+### IDN-005 — RAM tidak sesuai konfigurasi pabrik
+- **Klaim:** "Unit ini seharusnya dual-channel X GB; yang terpasang cuma 1 keping Y GB."
+- **Bukti:** jumlah modul, kapasitas total, `PartNumber`, `Speed`, `BankLabel`.
+- **Verifikasi manual:** Task Manager → Memory → *Slots used*; atau `wmic memorychip get capacity,speed,partnumber,banklabel`.
+- **Risiko positif palsu:** varian memang dijual single-channel.
+
+### IDN-006 — RAM lebih lambat dari spesifikasi seri
+- **Klaim:** "RAM berjalan di [x] MT/s, spek seri ini [y] MT/s."
+- **Bukti:** `Win32_PhysicalMemory.Speed` / `ConfiguredClockSpeed` vs spek CPU/platform.
+- **Verifikasi manual:** Task Manager → Memory → *Speed*.
+
+### IDN-007 — Lisensi Windows tidak aktif / key tidak ada
+- **Klaim:** "Tidak ada OEM key tertanam dan Windows tidak aktif — lisensi kemungkinan dicabut."
+- **Bukti:** `OA3xOriginalProductKey` kosong + status aktivasi.
+- **Verifikasi manual:** `slmgr /dlv`, Settings → Activation.
+- **PENTING:** key adalah **data sensitif** — hanya status ada/tidak, **jangan pernah** ditampilkan atau disimpan default.
+
+---
+
+## 5. KEYBOARD & INPUT — `KEY-*`
+
+Sumber: Raw Input (`WM_INPUT`) per scancode, timestamp QPC. **Tidak butuh admin.**
+
+Ini modul yang paling unik: tidak ada tool gratis yang memeriksa *pola* input, mereka
+cuma menampilkan "keyboard OK" setelah semua tombol ditekan sekali.
+
+### KEY-001 — Repeat tanpa keyup (phantom repeat)
+- **Klaim:** "Ada tombol yang menghasilkan karakter berulang tanpa ditekan berulang — kerusakan matriks/keyboard."
+- **Bukti:** urutan `KeyDown` sama ≥ 3× tanpa `KeyUp` di antaranya, dalam jendela < 300 ms, **dan** ada modifier/karakter lain di antaranya.
+- **Verifikasi manual:** ketik satu kalimat panjang di Notepad; cari karakter dobel (`yyyyy`, `DDDDD`). Ulangi 3×.
+- **Risiko positif palsu:** key repeat sah saat tombol ditahan; auto-repeat OS punya interval tetap — bedakan lewat konsistensi interval.
+- **Data referensi:** `fixtures/keyboard-phantom-trace.json` (rekaman mesin referensi).
+
+### KEY-002 — Latensi tombol outlier
+- **Klaim:** "Sebagian tombol butuh [x] ms lebih lama — membran mulai aus."
+- **Bukti:** distribusi `keydown → keyup` dan `keydown → keydown` per scancode; outlier > 3σ.
+- **Verifikasi manual:** rasakan sendiri; bandingkan tombol yang sama di keyboard eksternal.
+
+### KEY-003 — Ghosting pada klaster tertentu
+- **Klaim:** "Kombinasi tombol di area [x] tidak terdaftar bersamaan — matriks keyboard bermasalah."
+- **Bukti:** tekan 3–4 tombol di klaster yang sama, hitung scancode yang hilang.
+- **Verifikasi manual:** uji dengan situs keyboard tester, tekan kombinasi diagonal.
+
+### KEY-004 — Tombol mati
+- **Klaim:** "Tombol [x] tidak mengirim scancode."
+- **Bukti:** matriks lengkap layout → scancode yang tidak pernah muncul setelah sesi tes terpandu.
+- **Verifikasi manual:** Notepad + tekan semua tombol.
+
+---
+
+## 6. Aturan korelasi (yang bikin keyakinan naik)
+
+Satu finding = satu dugaan. **Beberapa finding yang saling menguatkan = kesimpulan.**
+Ini bagian yang tidak ada di tool mana pun, dan justru ini inti produknya.
+
+| Pola | Kesimpulan | Keyakinan |
+|---|---|---|
+| `BAT-001` + `BAT-002` + `IDN-001` | Baterai aftermarket dipasang saat unit di-refresh untuk dijual | High |
+| `STO-004` + `STO-002` + `IDN-001` | Drive diganti, jam pakai diwarisi/dipalsukan | High |
+| `FIR-001` + `FIR-002` | Unit bekas korporat/refurb, BIOS dikunci lalu direset | High |
+| `KEY-001` + `KEY-003` | Kerusakan matriks fisik, bukan software | High |
+| `IDN-002` + `FIR-005` + `IDN-004` | Board sudah diganti (bukan board asli unit) | Medium–High |
+| `BAT-003` + `BAT-006` | Baterai aus nyata, bukan cuma angka | High |
+
+Aturan agregasi: `overall_confidence = max(individual) + 1 tingkat` bila ≥ 2 finding
+dari **sumber berbeda** sepakat. Tidak pernah lebih dari `High`.
+
+---
+
+## 7. Yang TIDAK bisa dideteksi (jangan pernah diklaim)
+
+Daftar ini wajib tampil di laporan, karena kejujuran di sini yang membedakan produk
+ini dari "aplikasi ajaib".
+
+- **Kerusakan fisik yang tidak dilaporkan sensor:** retak halus, engsel longgar, bodi bekas bongkar, sekrup hilang, layar berbayang.
+- **Dead pixel / backlight bleed** — butuh tes visual, bukan sensor.
+- **Baterai "drop"** (mati mendadak di 30%) — butuh uji beban 1–2 jam.
+- **Thermal throttling** — butuh stress test, hasilnya bergantung suhu ruangan.
+- **Riwayat servis** — tidak ada di sistem, hanya bisa dari dokumen penjual.
+- **Unit curian / blacklist** — tidak ada API publik yang bisa diandalkan.
+- **Kerusakan yang disembunyikan software** (driver dimodifikasi, sensor dipalsukan).
+- **Kualitas layar** (panel diganti TN dari IPS) — hanya bisa dari nomor panel + datasheet, sering tidak terbaca.
+
+Tool yang mengklaim bisa mendeteksi hal-hal di atas **berbohong**, dan itu justru
+alasan tool gratis yang ada menulis "hasilnya bukan vonis final".
+
+Kita lebih tegas dari itu: **kita sebut spesifik apa yang tidak dicek**, bukan
+melempar disclaimer umum.
+
+---
+
+## 8. Kasus referensi: RedmiBook 15 (mesin penulis)
+
+Data nyata yang dipakai sebagai fixture, dan sebagai demo utama:
+
+| Sumber | Nilai | Arti |
+|---|---|---|
+| `Win32_BIOS.ReleaseDate` | 2021-05-21 | BIOS generasi awal |
+| `Win32_BIOS.SMBIOSBIOSVersion` | RMATG5B1P0305 | versi terpasang |
+| `Win32_OperatingSystem.InstallDate` | 2026-08-30 | OS baru di-refresh |
+| `Battery.DesignCapacity` | 46.968 mWh | desain |
+| `Battery.FullChargeCapacity` | 44.050 mWh | health 93,79%, wear 6,21% |
+| `Battery.CycleCount` | 1 | **tidak wajar** untuk unit 5 tahun |
+| `Battery.Chemistry` | SUNW (Sunwoda) | OEM, bukan aftermarket generik |
+| `Battery.ManufactureDate` | *(kosong)* | mencurigakan |
+| `Win32_DiskDrive.Model` | SanDisk SD9SN8W128G1102 | SATA, 128 GB |
+| `Win32_DiskDrive.SerialNumber` | 194003464602 | identitas drive |
+| `Keyboard` | phantom repeat `yyyyy`/`DDDDD` | kerusakan matriks |
+
+Hasil yang diharapkan dari `cekbekas` pada mesin ini:
+
+```
+[WARN] BAT-001  Baterai kemungkinan sudah diganti
+                siklus 1 vs umur 5,5 thn; wear 6,21%   (confidence: medium)
+[INFO] BAT-002  Tanggal produksi baterai tidak terbaca  (confidence: low)
+[INFO] IDN-001  Windows dipasang ulang 2026-08-30, BIOS 2021  (confidence: high)
+[CRIT] FIR-001  BIOS terkunci password                  (confidence: high)
+[CRIT] KEY-001  Phantom repeat terdeteksi pada 7 tombol (confidence: high)
+
+Kesimpulan: 2 temuan kritis, 1 peringatan.
+Pola cocok dengan "unit di-refresh penjual + keyboard rusak + BIOS terkunci".
+```
+
+Ini **bukan** simulasi. Semua angka di atas dibaca dari mesin nyata, dan semua
+temuan bisa diverifikasi ulang dengan `powercfg`, `wmic`, dan Notepad.
+
+---
+
+## 9. Urutan implementasi (berdasarkan nilai vs usaha)
+
+| Prioritas | Finding | Usaha | Alasan |
+|---|---|---|---|
+| 1 | `BAT-001..006` | Rendah | parse XML, tanpa admin, fixture sudah ada |
+| 2 | `IDN-001..005` | Rendah | WMI/CIM langsung |
+| 3 | `FIR-001, FIR-002` | Sedang | butuh elevate; paling berdampak untuk pembeli |
+| 4 | `KEY-001, KEY-004` | Sedang | rekaman Raw Input, butuh sesi tes terpandu |
+| 5 | `STO-001..003` | Tinggi | SMART tanpa `smartctl` itu bagian tersulit |
+| 6 | `STO-004..005` | Sedang | butuh tabel kurasi per model (kerja data) |
+| 7 | `FIR-003..005`, `IDN-006..007` | Rendah | pelengkap |
+
+Yang **tidak** dikerjakan di v1: display, thermal, stress test. Bukan karena tidak
+mungkin, tapi karena hasilnya tidak bisa dipertanggungjawabkan dalam 5 menit di
+meja penjual — dan itu melanggar aturan `how_to_verify`.

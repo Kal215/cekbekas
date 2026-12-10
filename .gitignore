@@ -1,0 +1,9 @@
+target/
+**/*.rs.bk
+*.pdb
+# jangan pernah commit dump penuh atau data platform
+*.bin
+!fixtures/evsa_insyde_redmibook_slices.bin
+batt.xml
+batt.html
+battery-report-full.xml
