@@ -487,12 +487,50 @@ impl Report {
             t.critical, t.warn, t.notice, t.info
         );
         let _ = writeln!(s);
+
+        // Daftar ini dirakit dari status modul yang benar-benar dijalankan, bukan
+        // dari teks tetap. Daftar statis pernah menyebut "tidak memeriksa dead
+        // pixel" sementara modul yang gagal dibaca (SMART, keyboard) tidak
+        // disebut sama sekali — pembaca bisa menyimpulkan lebih banyak yang
+        // diperiksa daripada kenyataannya. Sekarang yang belum terbaca muncul
+        // dari data, bukan dari niat penulis dokumen.
+        let skipped = self.unchecked_modules();
         let _ = writeln!(s, "Yang TIDAK diperiksa laporan ini:");
+        for (module, reason) in &skipped {
+            let _ = writeln!(s, "  - {module}: {}", wrap(reason, 70, 4).trim_start());
+        }
         for l in LIMITS_SUMMARY {
             let _ = writeln!(s, "  - {l}");
         }
         let _ = writeln!(s);
         s
+    }
+
+    /// Modul yang belum benar-benar diperiksa, beserta alasannya.
+    ///
+    /// Dipakai dua tempat: dicetak di bagian "Yang TIDAK diperiksa", dan dibaca
+    /// `run --require-complete` untuk menolak laporan yang belum lengkap.
+    /// Hanya `Ok` yang dianggap selesai — `partial` tetap dihitung belum lengkap,
+    /// karena justru modul `partial` yang paling mudah disalahbaca sebagai bersih.
+    #[must_use]
+    pub fn unchecked_modules(&self) -> Vec<(&'static str, String)> {
+        self.modules
+            .iter()
+            .filter(|m| m.status != "ok")
+            .map(|m| {
+                let reason = m
+                    .status_detail
+                    .clone()
+                    .unwrap_or_else(|| format!("status {}", m.status));
+                (m.module.as_str(), format!("[{}] {}", m.status, reason))
+            })
+            .collect()
+    }
+
+    /// Apakah semua modul benar-benar diperiksa (`ok`).
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.modules.iter().all(|m| m.status == "ok")
     }
 }
 
@@ -922,5 +960,81 @@ mod tests {
         let f = finding();
         assert_eq!(worst_severity(&[&f]), Some(Severity::Warn));
         assert_eq!(worst_severity(&[]), None);
+    }
+    /// Laporan yang punya modul `partial` harus menyebutnya di bagian
+    /// "Yang TIDAK diperiksa", bukan hanya mengandalkan daftar teks statis.
+    ///
+    /// Bug nyata: daftar itu dulu hardcode ("tidak memeriksa dead pixel", ...),
+    /// sehingga laporan yang SMART-nya gagal dibaca tetap terlihat seolah semua
+    /// yang relevan sudah diperiksa. Pembaca yang memakainya untuk memutuskan
+    /// pembelian tidak punya cara tahu bagian mana yang kosong.
+    #[test]
+    fn unchecked_modules_appear_in_the_bounds_section() {
+        let r = Report::new(
+            "2026-12-11T00:00:00+07:00",
+            sample_report().machine,
+            vec![
+                ModuleSection {
+                    module: ModuleId::Battery,
+                    status: "ok".into(),
+                    status_detail: None,
+                    findings: Vec::new(),
+                    scope: Vec::new(),
+                },
+                ModuleSection {
+                    module: ModuleId::Storage,
+                    status: "partial".into(),
+                    status_detail: Some("SMART butuh hak admin".into()),
+                    findings: Vec::new(),
+                    scope: Vec::new(),
+                },
+            ],
+        );
+        let text = r.render_text();
+        let bounds = text
+            .split("Yang TIDAK diperiksa laporan ini:")
+            .nth(1)
+            .expect("bagian batas harus ada");
+        assert!(
+            bounds.contains("storage"),
+            "modul partial harus disebut di bagian batas:
+{bounds}"
+        );
+        assert!(
+            bounds.contains("SMART butuh hak admin"),
+            "alasan harus ikut tercetak, bukan hanya nama modul:
+{bounds}"
+        );
+        assert!(!r.is_complete(), "partial bukan selesai");
+    }
+
+    /// Laporan yang semua modulnya `ok` tidak boleh mencantumkan modul di bagian
+    /// batas — kalau ia menyebut modul yang sebenarnya sudah diperiksa, pembaca
+    /// akan mengira ada yang kosong padahal tidak.
+    #[test]
+    fn complete_report_does_not_list_modules_as_unchecked() {
+        let r = Report::new(
+            "2026-12-11T00:00:00+07:00",
+            sample_report().machine,
+            vec![ModuleSection {
+                module: ModuleId::Battery,
+                status: "ok".into(),
+                status_detail: None,
+                findings: vec![finding()],
+                scope: Vec::new(),
+            }],
+        );
+        assert!(r.is_complete());
+        assert_eq!(r.unchecked_modules().len(), 0);
+        let bounds = r
+            .render_text()
+            .split("Yang TIDAK diperiksa laporan ini:")
+            .nth(1)
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            !bounds.contains("battery:"),
+            "modul yang sudah ok tidak boleh disebut belum diperiksa"
+        );
     }
 }

@@ -25,6 +25,7 @@ use std::process::{Command, ExitCode};
 pub fn run_all(args: &[String]) -> ExitCode {
     let mut age_years: Option<f64> = None;
     let mut show_identity = false;
+    let mut require_complete = false;
     let mut fail_on: Option<cekbekas_core::Severity> = None;
     let mut i = 0;
     while i < args.len() {
@@ -34,6 +35,11 @@ pub fn run_all(args: &[String]) -> ExitCode {
                 age_years = args.get(i).and_then(|s| s.parse().ok());
             }
             "--show-identity" => show_identity = true,
+            // Gerbang kejujuran: menolak laporan yang belum memeriksa semua
+            // modul. `--fail-on` hanya melihat temuan yang ada, sehingga unit
+            // yang SMART-nya tidak terbaca bisa lolos "bersih" — padahal justru
+            // bagian yang paling ingin diketahui pembeli bekas.
+            "--require-complete" => require_complete = true,
             // Sama seperti `battery --fail-on`: membuat `run` bisa dipakai
             // sebagai gerbang (exit 1 bila ada temuan >= ambang), sehingga
             // pemeriksaan unit bisa diotomatiskan di skrip.
@@ -83,6 +89,17 @@ pub fn run_all(args: &[String]) -> ExitCode {
     // Exit code dari ambang, bukan dari jumlah temuan: pemanggil yang menentukan
     // seberapa ketat gerbangnya. Severity tertinggi diambil dari temuan yang
     // benar-benar tercetak, sehingga tidak ada keputusan tersembunyi.
+    if require_complete && !r.is_complete() {
+        eprintln!("laporan belum lengkap: {}", {
+            let v: Vec<String> = r
+                .unchecked_modules()
+                .into_iter()
+                .map(|(m, reason)| format!("{m} {reason}"))
+                .collect();
+            v.join("; ")
+        });
+        return ExitCode::from(1);
+    }
     match (fail_on, crate::report::worst_severity(&r.findings())) {
         (Some(threshold), Some(w)) if w >= threshold => ExitCode::from(1),
         _ => ExitCode::SUCCESS,

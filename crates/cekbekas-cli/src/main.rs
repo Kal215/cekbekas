@@ -57,7 +57,7 @@ fn usage() {
 PEMAKAIAN
     cekbekas battery --report <file.xml>    analisis laporan powercfg /batteryreport
     cekbekas battery --report <file.xml> --age-years 5.5
-    cekbekas run [--age-years 5.5] [--fail-on warn] [--show-identity]
+    cekbekas run [--age-years 5.5] [--fail-on warn] [--require-complete] [--show-identity]
                                             jalankan semua probe di mesin ini (Windows)
     cekbekas input --record --seconds 20 --guided
                                             rekam sesi keyboard (Windows), laporkan phantom repeat

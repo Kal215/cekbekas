@@ -93,6 +93,13 @@ Tiga prinsip yang membedakan:
 3. **Batasnya disebut spesifik** di setiap laporan ([docs/LIMITS.md](docs/LIMITS.md)),
    bukan disclaimer umum.
 
+Gerbang `--fail-on` bisa disalahgunakan: ia hanya melihat temuan yang **ada**,
+sehingga unit yang SMART-nya tidak terbaca lolos `--fail-on warn` dengan exit 0
+— padahal justru kondisi drive yang paling ingin diketahui pembeli bekas. Karena
+itu ada `--require-complete`, yang exit 1 bila ada modul yang belum benar-benar
+diperiksa. Dua gerbang, dua pertanyaan berbeda: "ada temuan buruk?" dan "apakah
+saya sudah cukup memeriksa untuk berani bilang tidak ada?".
+
 ## Dokumen
 
 | File | Isi |
@@ -149,7 +156,7 @@ ar     = "C:\\path\\ke\\llvm-mingw\\bin\\llvm-ar.exe"
 | Perintah | Guna |
 |---|---|
 | `cekbekas battery --report <battery.xml> [--age-years N]` | analisis `powercfg /batteryreport /xml`, hasilkan laporan ber-digest |
-| `cekbekas run [--report <battery.xml>] [--age-years N] [--show-identity] [--fail-on <sev>]` | jalankan semua modul yang tersedia di mesin ini |
+| `cekbekas run [--report <battery.xml>] [--age-years N] [--show-identity] [--fail-on <sev>] [--require-complete]` | jalankan semua modul yang tersedia di mesin ini |
 | `cekbekas input --record [--seconds N] [--guided] [--save <trace>]` | rekam sesi keyboard lewat Raw Input, analisis pola phantom repeat |
 | `cekbekas input --trace <trace.txt>` | analisis rekaman tersimpan (bisa diulang, bisa dikirim) |
 | `cekbekas verify <laporan.txt>` | cek apakah laporan masih utuh (exit 1 kalau diubah) |
