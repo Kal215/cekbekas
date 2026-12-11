@@ -3,9 +3,9 @@
 **Alat periksa laptop bekas: bukan "skor kesehatan", tapi daftar inkonsistensi
 yang bisa kamu buktikan sendiri ke penjual.**
 
-> Status: **v0.1 belum rilis — mesin inti + CLI baterai sudah jalan dan teruji.**
-> Bisa dibangun dan dijalankan hari ini (`cargo test` → 58 test hijau, `clippy`
-> bersih). Modul storage/firmware/input masih di roadmap. Jangan pakai untuk
+> Status: **v0.1 belum rilis — mesin inti + CLI baterai & identitas sudah jalan.**
+> Bisa dibangun dan dijalankan hari ini (`cargo test` → 64 test hijau, `clippy`
+> nol warning). Modul storage/firmware/input masih di roadmap. Jangan pakai untuk
 > transaksi uang sampai bagian "Rencana rilis" di bawah terisi semua.
 
 ---
@@ -102,6 +102,16 @@ Contoh keluaran nyata ada di `docs/FINDINGS.md` §5 (studi kasus RedmiBook).
 - v0.1: baterai + identitas + laporan ber-digest + `verify` ← **inti sudah jalan**
 - v0.2: firmware (deteksi kunci BIOS) + keyboard phantom-repeat
 - v0.3: storage SMART
+
+### Modul yang sudah menghasilkan temuan
+
+| Modul | Aturan | Status |
+|---|---|---|
+| `battery` | BAT-001 (siklus vs umur), BAT-002 (tanggal produksi kosong), BAT-003/004 (wear) | jalan, diuji dengan fixture nyata |
+| `identity` | IDN-001 (BIOS jauh lebih tua dari instal OS) | jalan, diuji dengan fixture nyata |
+| `storage` | STO-001..005 | belum (butuh SMART, sering butuh elevate) |
+| `firmware` | FIR-001..005 | belum |
+| `input` | KEY-001..004 | belum |
 
 ## Cara kerja laporan ber-digest
 

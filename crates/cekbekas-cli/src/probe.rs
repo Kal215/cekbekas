@@ -5,6 +5,7 @@
 use crate::report::{Machine, ModuleSection, Report};
 use cekbekas_core::model::{ModuleId, ModuleReport, ModuleStatus};
 use cekbekas_core::rules::battery::{self, BatteryContext};
+use cekbekas_core::rules::identity::{self, Date, IdentityContext};
 use cekbekas_core::sources::battery_report;
 use std::process::{Command, ExitCode};
 
@@ -95,17 +96,29 @@ fn battery_report_from_powercfg() -> Result<String, String> {
 }
 
 fn identity_probe(machine: &Machine) -> ModuleSection {
-    // Di v0.1 identitas hanya mengisi header laporan; aturan IDN-* menyusul.
-    let status = if machine.model.is_empty() {
-        ModuleStatus::NeedsAdmin {
-            reason: "WMI memerlukan akses yang tidak tersedia di proses ini".to_string(),
-        }
-    } else {
-        ModuleStatus::Partial {
-            missing: vec!["aturan IDN-001..005 belum diimplementasikan".to_string()],
-        }
+    let ctx = IdentityContext {
+        bios_date: Date::parse(&machine.bios_date),
+        os_install_date: Date::parse(&machine.os_install_date),
     };
-    ModuleSection::from_report(&ModuleReport::new(ModuleId::Identity, status, Vec::new()))
+
+    let mut missing = Vec::new();
+    if ctx.bios_date.is_none() {
+        missing.push("tanggal BIOS tidak terbaca".to_string());
+    }
+    if ctx.os_install_date.is_none() {
+        missing.push("tanggal instal OS tidak terbaca".to_string());
+    }
+    if machine.model.is_empty() {
+        missing.push("model perangkat tidak terbaca (WMI)".to_string());
+    }
+
+    let findings = identity::evaluate(ctx);
+    let status = if ctx.bios_date.is_some() && ctx.os_install_date.is_some() {
+        ModuleStatus::Ok
+    } else {
+        ModuleStatus::Partial { missing }
+    };
+    ModuleSection::from_report(&ModuleReport::new(ModuleId::Identity, status, findings))
 }
 
 fn wmic(args: &[&str]) -> Option<String> {
@@ -128,16 +141,29 @@ fn wmic(args: &[&str]) -> Option<String> {
     }
 }
 
+/// Minta PowerShell memformat tanggal sebagai `YYYY-MM-DD`.
+///
+/// Tanpa ini, `Win32_BIOS.ReleaseDate` keluar sebagai `Friday, May 21, 2021
+/// 7:00:00 AM` yang bergantung pada locale mesin — tidak bisa dibandingkan dan
+/// tidak bisa diverifikasi pembaca. Format ISO dipilih karena itu yang dipakai
+/// di seluruh laporan dan mudah dicek manual.
+fn wmi_date(property: &str) -> Option<String> {
+    let script = format!(
+        "$d = ({property}); if ($d) {{ ([datetime]$d).ToString('yyyy-MM-dd') }} else {{ '' }}"
+    );
+    wmic(&[&script]).filter(|s| !s.is_empty())
+}
+
 fn read_machine() -> Machine {
     Machine {
         manufacturer: wmic(&["(Get-CimInstance Win32_ComputerSystem).Manufacturer"])
             .unwrap_or_default(),
         model: wmic(&["(Get-CimInstance Win32_ComputerSystem).Model"]).unwrap_or_default(),
         bios_version: wmic(&["(Get-CimInstance Win32_BIOS).SMBIOSBIOSVersion"]).unwrap_or_default(),
-        bios_date: wmic(&["(Get-CimInstance Win32_BIOS).ReleaseDate"]).unwrap_or_default(),
+        bios_date: wmi_date("(Get-CimInstance Win32_BIOS).ReleaseDate").unwrap_or_default(),
         os_caption: wmic(&["(Get-CimInstance Win32_OperatingSystem).Caption"]).unwrap_or_default(),
         os_build: wmic(&["(Get-CimInstance Win32_OperatingSystem).Version"]).unwrap_or_default(),
-        os_install_date: wmic(&["(Get-CimInstance Win32_OperatingSystem).InstallDate"])
+        os_install_date: wmi_date("(Get-CimInstance Win32_OperatingSystem).InstallDate")
             .unwrap_or_default(),
     }
 }
