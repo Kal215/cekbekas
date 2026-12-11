@@ -1,0 +1,66 @@
+# cekbekas/input-trace/v1
+# duration_ms=30000
+# guided=1
+# provenance=synthetic
+# modelled_on=RedmiBook 15 internal keyboard yang dilaporkan memuntahkan
+#   karakter berulang (yyyyy, DDDDD) tanpa ditekan berulang.
+# why_synthetic=Rekaman asli tidak bisa diambil: keyboard internal unit ini
+#   dinonaktifkan lewat i8042prt Start=4 dan butuh reboot untuk mengaktifkan
+#   kembali. Fixture ini mereproduksi BENTUK gejalanya, bukan durasi aslinya,
+#   supaya aturan KEY-001 punya kasus uji yang bisa dijalankan di CI.
+# what_is_not_claimed=Angka interval di sini (2 ms) adalah pilihan desain,
+#   bukan hasil pengukuran unit mana pun. Yang diuji adalah bahwa aturan
+#   menyala pada pola ini dan diam pada auto-repeat sah.
+#
+# Sesi: tujuh tombol normal, lalu satu tombol (Y, scancode 15) mengirim enam
+# keydown dalam 10 ms tanpa keyup di antaranya. Dua belas keydown berikutnya
+# adalah pola yang sama pada D (scancode 20) untuk memastikan aturan menangani
+# lebih dari satu tombol dalam satu sesi.
+1E	down	1000000	0041
+1E	up	1120000	0041
+30	down	1250000	0042
+30	up	1380000	0042
+2E	down	1500000	0043
+2E	up	1620000	0043
+20	down	1800000	0044
+20	up	1920000	0044
+12	down	2100000	0045
+12	up	2220000	0045
+21	down	2400000	0046
+21	up	2520000	0046
+22	down	2700000	0047
+22	up	2820000	0047
+15	down	3000000	0059
+15	down	3002000	0059
+15	down	3004000	0059
+15	down	3006000	0059
+15	down	3008000	0059
+15	down	3010000	0059
+15	up	3100000	0059
+20	down	3400000	0044
+20	down	3402000	0044
+20	down	3404000	0044
+20	down	3406000	0044
+20	down	3408000	0044
+20	down	3410000	0044
+20	up	3500000	0044
+2E	down	3700000	0043
+2E	up	3820000	0043
+2E	down	3900000	0043
+2E	up	4020000	0043
+32	down	4100000	004D
+32	up	4220000	004D
+18	down	4300000	004F
+18	up	4420000	004F
+17	down	4500000	0049
+17	up	4620000	0049
+23	down	4700000	0048
+23	up	4820000	0048
+39	down	4900000	0020
+39	up	5020000	0020
+1C	down	5100000	000D
+1C	up	5220000	000D
+0E	down	5300000	0008
+0E	up	5420000	0008
+44	down	5500000	005A
+44	up	5620000	005A

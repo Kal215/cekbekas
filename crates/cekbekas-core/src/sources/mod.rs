@@ -3,3 +3,4 @@
 
 pub mod battery_report;
 pub mod evsa;
+pub mod input_trace;

@@ -10,12 +10,15 @@
 //! core-nya bisa dites di CI Linux tanpa Windows.
 
 mod probe;
+mod recorder;
 mod report;
 mod sha256;
 
 use cekbekas_core::model::{ModuleId, ModuleReport, ModuleStatus};
 use cekbekas_core::rules::battery::{self, BatteryContext};
+use cekbekas_core::rules::input as input_rules;
 use cekbekas_core::sources::battery_report;
+use cekbekas_core::sources::input_trace;
 use report::{Machine, ModuleSection, Report};
 use std::process::ExitCode;
 
@@ -28,6 +31,7 @@ fn main() -> ExitCode {
 
     match cmd {
         "battery" => cmd_battery(&args[1..]),
+        "input" => cmd_input(&args[1..]),
         "verify" => cmd_verify(&args[1..]),
         "run" => probe::run_all(&args[1..]),
         "-h" | "--help" | "help" => {
@@ -55,12 +59,18 @@ PEMAKAIAN
     cekbekas battery --report <file.xml> --age-years 5.5
     cekbekas run [--age-years 5.5] [--fail-on warn] [--show-identity]
                                             jalankan semua probe di mesin ini (Windows)
+    cekbekas input --record --seconds 20 --guided
+                                            rekam sesi keyboard (Windows), laporkan phantom repeat
+    cekbekas input --trace <file.txt> [--save out.txt]
+                                            analisis rekaman keyboard yang sudah tersimpan
     cekbekas verify <report>                hitung ulang digest laporan
     cekbekas --help                         bantuan ini
 
 CONTOH
     powercfg /batteryreport /output batt.xml /xml
     cekbekas battery --report batt.xml --age-years 5.5
+    cekbekas input --record --seconds 20 --guided --save sesi.txt
+    cekbekas input --trace sesi.txt
 
 CATATAN
     Perintah `battery` tidak butuh Windows API dan bisa dipakai di sistem apa pun,
@@ -192,6 +202,211 @@ fn print_report(
         (Some(threshold), Some(w)) if w >= threshold => ExitCode::from(1),
         _ => ExitCode::SUCCESS,
     }
+}
+
+/// Argumen `cekbekas input`.
+struct InputArgs<'a> {
+    seconds: u64,
+    guided: bool,
+    trace_path: Option<&'a str>,
+    save: Option<&'a str>,
+    fail_on: Option<cekbekas_core::Severity>,
+    record: bool,
+}
+
+fn parse_input_args(args: &[String]) -> Result<InputArgs<'_>, ExitCode> {
+    let mut a = InputArgs {
+        seconds: 20,
+        guided: false,
+        trace_path: None,
+        save: None,
+        fail_on: None,
+        record: false,
+    };
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--record" => a.record = true,
+            "--seconds" => {
+                i += 1;
+                let Some(n) = args.get(i).and_then(|s| s.parse::<u64>().ok()) else {
+                    eprintln!("--seconds butuh angka detik");
+                    return Err(ExitCode::from(2));
+                };
+                a.seconds = n;
+            }
+            // Sesi terpandu: pengguna diinstruksikan menekan SEMUA tombol. Hanya
+            // di mode inilah KEY-004 (tombol mati) boleh menyala.
+            "--guided" => {
+                a.guided = true;
+                a.record = true;
+            }
+            "--trace" | "-t" => {
+                i += 1;
+                a.trace_path = args.get(i).map(String::as_str);
+            }
+            "--save" => {
+                i += 1;
+                a.save = args.get(i).map(String::as_str);
+            }
+            "--fail-on" => {
+                i += 1;
+                let Some(sev) = args.get(i).map(String::as_str).and_then(parse_severity) else {
+                    eprintln!("--fail-on butuh salah satu: info, notice, warn, critical");
+                    return Err(ExitCode::from(2));
+                };
+                a.fail_on = Some(sev);
+            }
+            other => {
+                eprintln!("argumen tidak dikenal: {other}");
+                return Err(ExitCode::from(2));
+            }
+        }
+        i += 1;
+    }
+    Ok(a)
+}
+
+/// Ambil trace dari rekaman tersimpan, atau rekam baru.
+///
+/// Dua mode ini punya konsekuensi berbeda yang harus disadari pengguna:
+/// analisis rekaman bersifat *offline dan bisa diulang*, sedangkan perekaman
+/// langsung menghasilkan bukti baru yang tidak bisa diulang setelah sesinya
+/// lewat.
+fn acquire_trace(a: &InputArgs<'_>) -> Result<cekbekas_core::rules::input::InputTrace, ExitCode> {
+    if let Some(path) = a.trace_path {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            eprintln!("tidak bisa membaca {path}");
+            return Err(ExitCode::from(2));
+        };
+        let t = input_trace::parse(&text);
+        // Rekaman tersimpan membawa `guided=1` dari saat perekaman, jadi tidak
+        // perlu diteruskan lewat argumen.
+        eprintln!(
+            "rekaman: {} kejadian, {} detik, {}",
+            t.events.len(),
+            t.requested_ms / 1000,
+            if t.guided {
+                "sesi terpandu"
+            } else {
+                "sesi bebas"
+            }
+        );
+        return Ok(t);
+    }
+
+    if !a.record {
+        eprintln!(
+            "butuh --record (merekam langsung) atau --trace <file> (analisis rekaman).\n\
+             Contoh: cekbekas input --record --seconds 20 --guided"
+        );
+        return Err(ExitCode::from(2));
+    }
+
+    println!("merekam {} detik. Silakan mengetik sekarang.", a.seconds);
+    if a.guided {
+        println!(
+            "SESI TERPANDU: ketik semua huruf a-z, angka 0-9, spasi, Enter, dan Backspace \
+             secara perlahan. Tombol yang tidak terkirim akan dilaporkan."
+        );
+    }
+    let t = match recorder::record(a.seconds, a.guided) {
+        Ok(t) => t,
+        Err(err) => {
+            eprintln!("{err}");
+            return Err(ExitCode::from(2));
+        }
+    };
+    if t.events.is_empty() {
+        eprintln!("tidak ada kejadian terekam — keyboard mungkin tidak terdeteksi");
+        return Err(ExitCode::from(2));
+    }
+    println!("selesai: {} kejadian terekam.", t.events.len());
+    Ok(t)
+}
+
+/// `cekbekas input` — rekam sesi keyboard, atau analisis rekaman yang tersimpan.
+///
+/// Dua mode dengan penyesalan berbeda:
+///
+/// - `--record --seconds N` merekam **langsung** dari keyboard, butuh manusia
+///   yang mengetik di depan mesin.
+/// - `--trace <file>` menganalisis rekaman yang sudah ada, bisa dijalankan
+///   kapan pun dan di mesin mana pun. Ini yang membuat temuan bisa
+///   dipertanggungjawabkan: rekamannya ada, bisa dikirim, bisa diperiksa ulang.
+fn cmd_input(args: &[String]) -> ExitCode {
+    let a = match parse_input_args(args) {
+        Ok(a) => a,
+        Err(code) => return code,
+    };
+    let trace = match acquire_trace(&a) {
+        Ok(t) => t,
+        Err(code) => return code,
+    };
+
+    if let Some(path) = a.save {
+        let text = serialize_trace(&trace);
+        if let Err(e) = std::fs::write(path, text) {
+            eprintln!("tidak bisa menulis {path}: {e}");
+            return ExitCode::from(2);
+        }
+        println!("rekaman disimpan: {path}");
+    }
+
+    let findings = input_rules::evaluate(&trace);
+    let status = if trace.events.is_empty() {
+        ModuleStatus::Unavailable {
+            reason: "tidak ada kejadian terekam".to_string(),
+        }
+    } else {
+        ModuleStatus::Ok
+    };
+    let section = ModuleSection::from_report(&ModuleReport::new(ModuleId::Input, status, findings))
+        .with_scope("kejadian_dianalisis", trace.events.len().to_string())
+        .with_scope("durasi_detik", (trace.requested_ms / 1000).to_string())
+        .with_scope(
+            "jenis_sesi",
+            if trace.guided {
+                "terpandu"
+            } else {
+                "bebas (KEY-004 tidak dievaluasi)"
+            },
+        );
+
+    // Rekaman keyboard memuat pola ketikan pengguna. Identitas mesin tidak
+    // relevan untuk analisis ini, jadi laporan tetap memakai mode tersamar
+    // (default) dan tidak memuat serial/UUID sama sekali.
+    let r = Report::new(crate::now_rfc3339_pub(), Machine::default(), vec![section]);
+    print!("{}", r.render_text());
+
+    match (a.fail_on, crate::report::worst_severity(&r.findings())) {
+        (Some(threshold), Some(w)) if w >= threshold => ExitCode::from(1),
+        _ => ExitCode::SUCCESS,
+    }
+}
+
+/// Tulis ulang trace ke format yang sama dengan yang dibaca parser.
+///
+/// Sengaja tidak memakai `Debug`: rekaman harus tetap bisa dibaca manusia dan
+/// dianalisis ulang setelah disimpan, jadi formatnya harus stabil.
+fn serialize_trace(trace: &cekbekas_core::rules::input::InputTrace) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::from("# cekbekas/input-trace/v1\n");
+    let _ = writeln!(out, "# duration_ms={}", trace.requested_ms);
+    let _ = writeln!(out, "# guided={}", u8::from(trace.guided));
+    for e in &trace.events {
+        let _ = writeln!(
+            out,
+            "{}{:02X}\t{}\t{}\t{:04X}",
+            if e.extended { "E0-" } else { "" },
+            e.scan,
+            if e.up { "up" } else { "down" },
+            e.at_us,
+            e.vkey
+        );
+    }
+    out
 }
 
 fn cmd_verify(args: &[String]) -> ExitCode {

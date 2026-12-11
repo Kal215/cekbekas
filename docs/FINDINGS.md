@@ -254,10 +254,12 @@ cuma menampilkan "keyboard OK" setelah semua tombol ditekan sekali.
 
 ### KEY-001 — Repeat tanpa keyup (phantom repeat)
 - **Klaim:** "Ada tombol yang menghasilkan karakter berulang tanpa ditekan berulang — kerusakan matriks/keyboard."
-- **Bukti:** urutan `KeyDown` sama ≥ 3× tanpa `KeyUp` di antaranya, dalam jendela < 300 ms, **dan** ada modifier/karakter lain di antaranya.
-- **Verifikasi manual:** ketik satu kalimat panjang di Notepad; cari karakter dobel (`yyyyy`, `DDDDD`). Ulangi 3×.
-- **Risiko positif palsu:** key repeat sah saat tombol ditahan; auto-repeat OS punya interval tetap — bedakan lewat konsistensi interval.
-- **Data referensi:** `fixtures/keyboard-phantom-trace.json` (rekaman mesin referensi).
+- **Status:** ✅ jalan (`crates/cekbekas-core/src/rules/input.rs`, `rules::input::check_phantom_repeat`).
+- **Bukti:** rangkaian `KeyDown` scancode sama ≥ 3× tanpa `KeyUp` di antaranya, seluruhnya dalam jendela < 300 ms **dan** rata-rata interval antar-keydown < 25 ms. Dua syarat terakhir yang membedakannya dari auto-repeat sah: Windows memakai jeda awal ~500 ms lalu ulangan ~30 cps (≈33 ms), jadi auto-repeat tidak akan pernah punya rata-rata < 25 ms.
+- **Verifikasi manual:** ketik satu kalimat panjang di Notepad; cari karakter dobel (`yyyyy`, `DDDDD`). Ulangi 3×. Atau jalankan `cekbekas input --record --seconds 20` lalu baca laporan.
+- **Risiko positif palsu:** auto-repeat saat tombol **ditahan** (dibedakan lewat interval, lihat di atas); makro/remapper seperti AutoHotkey dan software gaming keyboard yang mengirim ulang keydown rapat; keyboard virtual/emulator.
+- **Data referensi:** `fixtures/keyboard-phantom-trace.txt` — **sintetis**, bukan rekaman unit mana pun. Lihat kepala file untuk apa yang diklaim dan apa yang tidak. Rekaman asli tidak bisa diambil karena keyboard internal unit referensi sedang dinonaktifkan (`i8042prt Start=4`, butuh reboot untuk mengaktifkan kembali).
+- **Catatan jujur:** aturan ini **belum pernah** diuji pada kerusakan fisik nyata. Yang terverifikasi: (a) fixture sintetis menyala, (b) rekaman 124 kejadian dari keyboard eksternal yang sehat tidak menyala, (c) auto-repeat sah 30 cps tidak menyala. Kalau nanti ada rekaman jari sungguhan dari keyboard rusak, ganti fixture ini dan perbarui catatan ini.
 
 ### KEY-002 — Latensi tombol outlier
 - **Klaim:** "Sebagian tombol butuh [x] ms lebih lama — membran mulai aus."
@@ -270,9 +272,14 @@ cuma menampilkan "keyboard OK" setelah semua tombol ditekan sekali.
 - **Verifikasi manual:** uji dengan situs keyboard tester, tekan kombinasi diagonal.
 
 ### KEY-004 — Tombol mati
-- **Klaim:** "Tombol [x] tidak mengirim scancode."
-- **Bukti:** matriks lengkap layout → scancode yang tidak pernah muncul setelah sesi tes terpandu.
-- **Verifikasi manual:** Notepad + tekan semua tombol.
+- **Klaim:** "Sebagian besar tombol wajib tidak pernah mengirim scancode — kemungkinan area matriks putus, atau layout bukan QWERTY."
+- **Status:** ✅ jalan, **hanya pada sesi terpandu** (`--guided`).
+- **Bukti:** daftar 29 tombol wajib (26 huruf + spasi + Enter + Backspace) tidak pernah muncul di trace; temuan hanya dibuat bila yang hilang ≥ setengah daftar.
+- **Kenapa ambangnya setengah, bukan satu:** satu-dua tombol yang tidak muncul di sesi 20 detik masih wajar (orang memang tidak mengetik `Z`). Yang menandakan matriks putus adalah hilangnya area besar sekaligus.
+- **Kenapa bukan `Warn`:** ketiadaan bukti bukan bukti kerusakan. Kalimat temuan sengaja menyebut "kemungkinan" dan menyertakan daftar tombolnya supaya pembaca bisa memeriksa sendiri.
+- **Verifikasi manual:** buka keyboard tester online, tekan tombol yang dilaporkan, bandingkan dengan keyboard USB eksternal.
+- **Risiko positif palsu:** sesi terlalu pendek; layout non-QWERTY (AZERTY/Dvorak) memetakan scancode ke huruf berbeda sehingga daftar wajib tidak berlaku.
+- **Catatan penting:** aturan ini **sengaja diam** pada sesi bebas (`InputTrace.guided == false`). Rekaman pertama proyek ini (52 kejadian, sesi bebas) sempat memicu 21 dari 29 tombol "hilang" hanya karena orangnya tidak mengetik huruf-huruf itu — itu salah tuduh yang sistematis, bukan temuan.
 
 ---
 
@@ -335,19 +342,27 @@ Data nyata yang dipakai sebagai fixture, dan sebagai demo utama:
 | `Win32_DiskDrive.SerialNumber` | 194003464602 | identitas drive |
 | `Keyboard` | phantom repeat `yyyyy`/`DDDDD` | kerusakan matriks |
 
-Hasil yang diharapkan dari `cekbekas` pada mesin ini:
+Hasil **nyata** dari `cekbekas run --age-years 5.5` pada mesin ini (ditempel apa
+adanya, 2026-12-11):
 
 ```
-[WARN] BAT-001  Baterai kemungkinan sudah diganti
-                siklus 1 vs umur 5,5 thn; wear 6,21%   (confidence: medium)
-[INFO] BAT-002  Tanggal produksi baterai tidak terbaca  (confidence: low)
-[INFO] IDN-001  Windows dipasang ulang 2026-08-30, BIOS 2021  (confidence: high)
-[CRIT] FIR-001  BIOS terkunci password                  (confidence: high)
-[CRIT] KEY-001  Phantom repeat terdeteksi pada 7 tombol (confidence: high)
-
-Kesimpulan: 2 temuan kritis, 1 peringatan.
-Pola cocok dengan "unit di-refresh penjual + keyboard rusak + BIOS terkunci".
+[WARN] BAT-001 (medium)  1 siklus vs umur 5.5 thn (wajar ~1375); kapasitas turun 3.30%
+[NOTE] BAT-002 (low)     tanggal produksi baterai kosong walau produsen terisi
+[NOTE] IDN-001 (medium)  Windows diinstal ulang 63 bulan setelah BIOS dirilis
+[NOTE] IDN-005 (high)    hanya 1 dari 2 slot RAM terisi (8 GiB, single-channel)
+Ringkasan: 0 kritis, 1 peringatan, 4 catatan, 0 info
 ```
+
+Perhatikan yang **tidak** muncul: `FIR-001` (BIOS terkunci) tidak bisa diperiksa
+tanpa admin, dan `[storage]`/`[input]` ditandai `needs-admin` / tidak diminta.
+Contoh "hasil yang diharapkan" yang dulu ada di bagian ini menyebut `FIR-001` dan
+`KEY-001` sebagai temuan kritis — itu **salah** dan sudah diganti dengan keluaran
+nyata di atas. Dokumen yang menjanjikan temuan yang belum bisa dihasilkan tool
+adalah bentuk kebohongan yang paling mudah dibongkar saat interview.
+
+`KEY-001` pada keyboard internal unit ini memang gejala nyata (`yyyyy`, `DDDDD`),
+tetapi aturannya belum pernah diuji pada rekaman jari sungguhan dari keyboard itu
+— lihat catatan jujur di §5.
 
 Ini **bukan** simulasi. Semua angka di atas dibaca dari mesin nyata, dan semua
 temuan bisa diverifikasi ulang dengan `powercfg`, `wmic`, dan Notepad.
@@ -374,9 +389,13 @@ Per 2026-12-11, yang **sudah jalan dan teruji di mesin nyata**:
 | `IDN-007` lisensi | ✅ jalan | key tidak pernah dibaca |
 | `FIR-002` Secure Boot | ✅ jalan | dari registry, **tanpa admin** (koreksi dokumentasi) |
 | `FIR-005` UUID tidak wajar | ✅ jalan | |
+| `KEY-001` phantom repeat | ✅ jalan | tanpa admin; rekam via Raw Input (PowerShell `Add-Type`) |
+| `KEY-004` tombol mati | ✅ jalan | **hanya** sesi terpandu (`--guided`); diam di sesi bebas |
 | `correlate` | ✅ jalan | dipanggil dari CLI, ikut sidik isi |
 | `--show-identity` / redaksi | ✅ jalan | redaksi default aktif |
 | `run --fail-on` | ✅ jalan | exit 1 bila ada temuan ≥ ambang |
+| `input --record/--trace` | ✅ jalan | rekaman teks TSV, bisa dianalisis ulang |
+| `input --save` | ✅ jalan | hasil rekaman bisa dikirim/di-commit sebagai bukti |
 
 Belum:
 
@@ -387,10 +406,11 @@ Belum:
 | `FIR-001` | baca NVRAM lewat `GetFirmwareEnvironmentVariableW` ditolak tanpa elevasi (err 1314) |
 | `FIR-003..004` | butuh tabel tanggal rilis BIOS per model |
 | `IDN-003` | butuh input manusia (foto stiker) — jangan menebak |
-| `KEY-001..004` | butuh sesi tes terpandu (raw input) |
+| `KEY-002..003` | butuh logika distribusi (KEY-002) dan sesi kombinasi (KEY-003) |
 
-Urutan kalau dilanjutkan: `KEY-001` (paling unik, tanpa admin) → `STO-004/005`
-(kerja data) → `FIR-003/004` (kerja data) → `STO-001..003` (butuh admin).
+Urutan kalau dilanjutkan: `STO-004/005` (kerja data) → `FIR-003/004` (kerja data)
+→ `STO-001..003` (butuh admin). `KEY-002/003` sengaja ditaruh belakang: keduanya
+paling rawan salah tuduh dan nilainya lebih kecil dibanding dua temuan pertama.
 
 Yang **tidak** dikerjakan: display, thermal, stress test. Bukan karena tidak
 mungkin, tapi karena hasilnya tidak bisa dipertanggungjawabkan dalam 5 menit di

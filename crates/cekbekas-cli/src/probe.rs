@@ -70,7 +70,7 @@ pub fn run_all(args: &[String]) -> ExitCode {
     )));
     modules.push(ModuleSection::from_report(&ModuleReport::needs_admin(
         ModuleId::Input,
-        "uji keyboard butuh sesi terpandu (menekan tombol secara fisik)",
+        "uji keyboard butuh sesi terpandu: `cekbekas input --record --seconds 20 --guided`",
     )));
 
     let mut r = Report::new(crate::now_rfc3339_pub(), machine, modules);

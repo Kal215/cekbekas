@@ -127,3 +127,66 @@ fn correlation_needs_all_required_findings() {
         "pola tiga-finding tidak boleh cocok dengan dua finding: {matches:?}"
     );
 }
+
+/// Fixture ground truth `KEY-001` — lihat komentar di dalam file untuk apa
+/// yang diklaim dan apa yang sengaja **tidak** diklaim.
+///
+/// Fixture ini sintetis. Rekaman asli tidak bisa diambil dari unit referensi
+/// karena keyboard internalnya dinonaktifkan (`i8042prt Start=4`) dan butuh
+/// reboot untuk mengaktifkan kembali. Yang diuji adalah bentuk gejalanya,
+/// bukan durasi pengukuran.
+#[test]
+fn phantom_fixture_triggers_key_001_on_exactly_the_repeating_keys() {
+    let text = include_str!("../../../fixtures/keyboard-phantom-trace.txt");
+    let trace = cekbekas_core::sources::input_trace::parse(text);
+    let findings = cekbekas_core::rules::input::evaluate(&trace);
+
+    let phantom: Vec<&str> = findings
+        .iter()
+        .filter(|f| f.id() == "KEY-001")
+        .map(cekbekas_core::Finding::claim)
+        .collect();
+    assert_eq!(
+        phantom.len(),
+        2,
+        "dua tombol menggelembung di fixture ini (Y dan D), dapat {}: {phantom:?}",
+        phantom.len()
+    );
+    // Tombol yang normal tidak boleh ikut dituduh.
+    for f in &findings {
+        assert!(
+            !f.claim().contains("0041") && !f.claim().contains("0042"),
+            "tombol normal ikut dituduh: {}",
+            f.claim()
+        );
+    }
+}
+
+/// Auto-repeat yang sah: tombol ditahan, keyup hanya di akhir, interval lebar
+/// dan konsisten. Ini kasus yang paling mudah membuat `KEY-001` salah tuduh,
+/// jadi ia harus diuji sebagai penolakan, bukan hanya penerimaan.
+#[test]
+fn legitimate_auto_repeat_on_held_key_is_not_flagged() {
+    use std::fmt::Write as _;
+    let mut t = String::from("# cekbekas/input-trace/v1\n# duration_ms=5000\n# guided=0\n");
+    // Tahan A: keydown pertama, lalu keydown berulang tiap ~33 ms (30 cps,
+    // khas auto-repeat Windows), keyup di akhir.
+    t.push_str("1E\tdown\t100000\t0041\n");
+    let mut us = 133_000;
+    for _ in 0..30 {
+        let _ = writeln!(t, "1E\tdown\t{us}\t0041");
+        us += 33_000;
+    }
+    let _ = writeln!(t, "1E\tup\t{us}\t0041");
+
+    let trace = cekbekas_core::sources::input_trace::parse(&t);
+    let findings = cekbekas_core::rules::input::evaluate(&trace);
+    assert!(
+        findings.iter().all(|f| f.id() != "KEY-001"),
+        "auto-repeat sah tidak boleh dituduh phantom: {:?}",
+        findings
+            .iter()
+            .map(cekbekas_core::Finding::claim)
+            .collect::<Vec<_>>()
+    );
+}

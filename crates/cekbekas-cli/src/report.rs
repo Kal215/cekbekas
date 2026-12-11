@@ -58,6 +58,12 @@ pub struct ModuleSection {
     pub status: String,
     pub status_detail: Option<String>,
     pub findings: Vec<Finding>,
+    /// Fakta cakupan: berapa banyak yang benar-benar diperiksa.
+    ///
+    /// Dicetak di laporan **dan** ikut sidik isi. Alasannya konkret: dua sesi
+    /// keyboard dengan 52 dan 124 kejadian pernah menghasilkan sidik identik
+    /// karena temuannya sama-sama kosong, padahal yang diperiksa jelas berbeda.
+    pub scope: Vec<(&'static str, String)>,
 }
 
 impl ModuleSection {
@@ -81,7 +87,15 @@ impl ModuleSection {
             status,
             status_detail: detail,
             findings: report.findings.clone(),
+            scope: Vec::new(),
         }
+    }
+
+    /// Lampirkan fakta cakupan. Dirantai saat membangun section.
+    #[must_use]
+    pub fn with_scope(mut self, key: &'static str, value: impl Into<String>) -> Self {
+        self.scope.push((key, value.into()));
+        self
     }
 }
 
@@ -219,6 +233,13 @@ impl Report {
             let _ = writeln!(s, "module\t{}\t{}", m.module, m.status);
             if let Some(d) = &m.status_detail {
                 let _ = writeln!(s, "detail\t{d}");
+            }
+            // Cakupan ikut sidik isi. Tanpa ini, dua sesi dengan jumlah
+            // kejadian sangat berbeda (mis. 52 vs 124) menghasilkan sidik
+            // identik selama temuannya kebetulan sama — dan itu membuat
+            // "sidik isi" berbohong soal apa yang sebenarnya diperiksa.
+            for (k, v) in &m.scope {
+                let _ = writeln!(s, "scope\t{k}\t{v}");
             }
             let mut findings: Vec<&Finding> = m.findings.iter().collect();
             findings.sort_by_key(|f| f.id());
@@ -380,6 +401,12 @@ impl Report {
             let _ = writeln!(s, "[{}] {}", m.module, m.status);
             if let Some(d) = &m.status_detail {
                 let _ = writeln!(s, "      {d}");
+            }
+            // Cakupan dicetak apa adanya: pembaca harus tahu berapa sampel yang
+            // jadi dasar "tidak ada temuan", karena nol temuan dari sampel kecil
+            // bukan bukti apa pun.
+            for (k, v) in &m.scope {
+                let _ = writeln!(s, "      {k}: {v}");
             }
             let mut findings: Vec<&Finding> = m.findings.iter().collect();
             findings.sort_by(|a, b| {
@@ -547,6 +574,7 @@ mod tests {
                 status: "ok".into(),
                 status_detail: None,
                 findings: vec![finding()],
+                scope: Vec::new(),
             }],
         )
     }
@@ -727,6 +755,30 @@ mod tests {
     }
 
     #[test]
+    fn scope_changes_content_digest() {
+        // Regresi: dua sesi berbeda (52 vs 124 kejadian) pernah menghasilkan
+        // sidik isi identik karena temuannya sama-sama kosong.
+        let mut a = sample_report();
+        let mut b = sample_report();
+        b.modules[0].scope = vec![("kejadian_dianalisis", "124".to_string())];
+        b.digest = b.compute_text_digest();
+        a.digest = a.compute_text_digest();
+        assert_ne!(a.digest, b.digest);
+    }
+
+    #[test]
+    fn scope_is_printed_in_report_text() {
+        let mut r = sample_report();
+        r.modules[0].scope = vec![("kejadian_dianalisis", "124".to_string())];
+        r.digest = r.compute_text_digest();
+        let text = r.render_text();
+        assert!(
+            text.contains("kejadian_dianalisis: 124"),
+            "cakupan wajib terlihat, bukan hanya ikut hash"
+        );
+    }
+
+    #[test]
     fn redaction_token_is_stable_for_same_serial() {
         // Dua laporan unit yang sama harus bisa dibandingkan walau disamarkan.
         let mut a = sample_report();
@@ -764,6 +816,7 @@ mod tests {
                         ),
                         mk_f("BAT-002", ModuleId::Battery, cekbekas_core::Confidence::Low),
                     ],
+                    scope: Vec::new(),
                 },
                 ModuleSection {
                     module: ModuleId::Identity,
@@ -774,6 +827,7 @@ mod tests {
                         ModuleId::Identity,
                         cekbekas_core::Confidence::High,
                     )],
+                    scope: Vec::new(),
                 },
             ],
         );
@@ -827,6 +881,7 @@ mod tests {
                         cekbekas_core::Confidence::High,
                     ),
                 ],
+                scope: Vec::new(),
             }],
         );
         let text = r.render_text();

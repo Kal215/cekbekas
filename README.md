@@ -3,11 +3,11 @@
 **Alat periksa laptop bekas: bukan "skor kesehatan", tapi daftar inkonsistensi
 yang bisa kamu buktikan sendiri ke penjual.**
 
-> Status: **v0.1 belum rilis — modul baterai, identitas, dan firmware sudah jalan
-> di mesin nyata.** Bisa dibangun dan dijalankan hari ini (`cargo test` → 113 test
-> hijau, `clippy` nol warning). Modul storage/input masih di roadmap karena
-> butuh hak admin atau sesi tes terpandu. Jangan pakai untuk transaksi uang
-> sampai bagian "Rencana rilis" di bawah terisi semua.
+> Status: **v0.2 belum rilis — modul baterai, identitas, firmware, dan keyboard
+> sudah jalan di mesin nyata.** Bisa dibangun dan dijalankan hari ini (`cargo test`
+> → 139 test hijau, `clippy` nol warning). Modul storage masih di roadmap karena
+> SMART butuh hak admin. Jangan pakai untuk transaksi uang sampai bagian
+> "Rencana rilis" di bawah terisi semua.
 
 ---
 
@@ -93,6 +93,8 @@ ar     = "C:\\path\\ke\\llvm-mingw\\bin\\llvm-ar.exe"
 |---|---|
 | `cekbekas battery --report <battery.xml> [--age-years N]` | analisis `powercfg /batteryreport /xml`, hasilkan laporan ber-digest |
 | `cekbekas run [--report <battery.xml>] [--age-years N] [--show-identity] [--fail-on <sev>]` | jalankan semua modul yang tersedia di mesin ini |
+| `cekbekas input --record [--seconds N] [--guided] [--save <trace>]` | rekam sesi keyboard lewat Raw Input, analisis pola phantom repeat |
+| `cekbekas input --trace <trace.txt>` | analisis rekaman tersimpan (bisa diulang, bisa dikirim) |
 | `cekbekas verify <laporan.txt>` | cek apakah laporan masih utuh (exit 1 kalau diubah) |
 | `--fail-on info\|notice\|warn\|critical` | jadikan temuan ≥ ambang sebagai exit code 1 (untuk gerbang CI) |
 | `--show-identity` | tampilkan serial/UUID apa adanya (default: disamarkan jadi sha256 pendek) |
@@ -102,7 +104,7 @@ Contoh keluaran nyata ada di `docs/FINDINGS.md` §5 (studi kasus RedmiBook).
 ## Rencana rilis
 
 - v0.1: baterai + identitas + firmware + laporan ber-digest + `verify` ← **sudah jalan**
-- v0.2: keyboard phantom-repeat (butuh sesi tes terpandu)
+- v0.2: keyboard phantom-repeat (KEY-001, KEY-004) ← **sudah jalan**
 - v0.3: storage SMART (butuh hak admin)
 
 ### Modul yang sudah menghasilkan temuan
@@ -113,7 +115,7 @@ Contoh keluaran nyata ada di `docs/FINDINGS.md` §5 (studi kasus RedmiBook).
 | `identity` | IDN-001/002/004/005/006/007 (BIOS vs instal OS, serial placeholder, model/SKU/board, populasi RAM, kecepatan RAM, lisensi) | jalan, diuji dengan fixture nyata |
 | `firmware` | FIR-002 (Secure Boot, **tanpa admin**), FIR-005 (UUID tidak wajar); FIR-001 butuh admin | jalan, diuji dengan fixture nyata |
 | `storage` | STO-001..005 | belum (SMART butuh admin) |
-| `input` | KEY-001..004 | belum (butuh sesi tes terpandu) |
+| `input` | KEY-001 (phantom repeat), KEY-004 (tombol mati, hanya sesi `--guided`) | jalan; KEY-002/003 belum |
 
 ## Cara kerja laporan ber-digest
 

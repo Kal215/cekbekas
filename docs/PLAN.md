@@ -175,8 +175,9 @@ Algoritma: untuk tiap scancode, hitung run `KeyDown` berturut-turut tanpa `KeyUp
 Kalau run ≥ 3 **dan** koefisien variasi interval > 25% **dan** ada KeyDown scancode
 lain di antaranya → `KEY-001`. Kalau intervalnya konstan → itu auto-repeat, abaikan.
 
-**Kenapa ini bukan tebakan:** kita punya ground truth di `fixtures/keyboard-phantom-trace.json`
-— rekaman gejolak nyata dari keyboard internal RedmiBook (pola `yyyyy`, `DDDDD`).
+**Kenapa ini bukan tebakan:** kita punya ground truth di `fixtures/keyboard-phantom-trace.txt`
+— **sintetis**, mereproduksi bentuk gejala nyata dari keyboard internal RedmiBook (pola
+`yyyyy`, `DDDDD`). Lihat kepala file untuk apa yang diklaim dan apa yang tidak diklaim.
 Test suite harus mendeteksi fixture itu sebagai `KEY-001`, **dan** harus
 menolak rekaman auto-repeat sah (dibuat dengan menahan tombol di keyboard eksternal)
 sebagai negatif. Dua test itu minimal; tanpa keduanya, modul ini nggak boleh rilis.
