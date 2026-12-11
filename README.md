@@ -5,7 +5,7 @@ yang bisa kamu buktikan sendiri ke penjual.**
 
 > Status: **v0.3 belum rilis — modul baterai, identitas, firmware, keyboard, dan
 > identitas storage sudah jalan di mesin nyata.** Bisa dibangun dan dijalankan hari
-> ini (`cargo test` → 153 test hijau, `clippy` nol warning). Kondisi drive (SMART)
+> ini (`cargo test` → 155 test hijau, `clippy` nol warning). Kondisi drive (SMART)
 > masih di roadmap karena butuh hak admin — yang sudah jalan adalah pemeriksaan
 > **kapasitas drive vs konfigurasi pabrik**. Jangan pakai untuk transaksi uang
 > sampai bagian "Rencana rilis" di bawah terisi semua.
