@@ -89,15 +89,21 @@ Sumber: `powercfg /batteryreport /xml` (tanpa admin), fallback `root\WMI`
 
 ### BAT-005 — Ada lompatan kapasitas di riwayat (baterai diganti pada tanggal tertentu)
 - **Klaim:** "Kapasitas baterai naik mendadak pada [tanggal] — tanda penggantian."
-- **Bukti:** `LongTerm`/`CapacityHistory` di `batteryreport` (per minggu), cari kenaikan `> 5%` antar periode.
-- **Verifikasi manual:** buka bagian *Battery capacity history* di HTML report, lihat kolom FULL CHARGE CAPACITY dari minggu ke minggu.
-- **Risiko positif palsu:** kalibrasi ulang juga bisa memunculkan lompatan naik.
+- **Bukti (dua pemicu, keyakinan berbeda):**
+  1. `<HistoryEntry BatteryChanged="1">` — ini **catatan Windows sendiri**, bukan inferensi. Langsung `Warn` dengan keyakinan `High`.
+  2. Lonjakan FCC antar entri riwayat `> 8%` — ini **inferensi**. `Notice` dengan keyakinan `Medium`, disertai tanggal puncaknya.
+- **Verifikasi manual:** buka bagian *Battery capacity history* di HTML report, lihat kolom FULL CHARGE CAPACITY dari entri ke entri. Untuk pemicu 1, bandingkan juga dengan tanggal di *Battery usage*.
+- **Risiko positif palsu:** kalibrasi ulang BMS juga bisa memunculkan lompatan naik.
+- **Ambang 8%:** dipilih karena kalibrasi BMS menggeser kapasitas laporan sebesar 2–5%. Di bawah 8%, lonjakan tidak bisa dibedakan dari kalibrasi.
+- **Catatan fixture:** mesin referensi punya 30 entri riwayat dengan swing 6,43% (min 43.293 / max 46.269 mWh) dan **semua** `BatteryChanged="0"`. Jadi pemicu 2 sengaja **tidak** menyala di sana — itu perilaku yang benar, bukan bug.
 
 ### BAT-006 — Runtime nyata jauh di bawah kapasitas yang dilaporkan
 - **Klaim:** "Baterai bilang sehat, tapi daya tahan nyatanya cuma X jam."
-- **Bukti:** `RuntimeEstimates` (AT FULL CHARGE) vs `DesignCapacity` dan kelas perangkat.
-- **Verifikasi manual:** bagian *Battery life estimates* di report + uji 30 menit pemakaian nyata (putar video 50% brightness).
+- **Bukti:** laju daya terukur dari blok `<EnergyDrains>` — `(start_charge − end_charge) / durasi`, diambil **median** semua sesi DC yang valid (≥300 detik, ≥1% kapasitas, 500–120.000 mW). Runtime = kapasitas penuh / laju median.
+- **Verifikasi manual:** bagian *Battery usage* / *Energy drains* di report HTML, atau uji 30 menit pemakaian nyata.
 - **Risiko positif palsu:** beban kerja berbeda; ini indikator, bukan bukti.
+- **Koreksi (2026-12-11):** versi pertama aturan ini memakai blok `<RuntimeEstimates>`. Blok itu **proyeksi, bukan pengukuran** — pada mesin referensi ia melaporkan `ActiveRuntime = P16DT7H54M39S` (16 hari) untuk baterai 44 Wh, yang mustahil. Sudah diganti ke `<EnergyDrains>` yang berisi sesi terukur nyata.
+- **Ambang:** menyala bila runtime terhitung < 1,5 jam **dan** laju median < 20 W. Syarat kedua mencegah positif palsu dari sesi benchmarking/rendering yang memang menghabiskan baterai cepat.
 
 ---
 
@@ -164,9 +170,10 @@ Sumber: `GetFirmwareEnvironmentVariableW` (butuh admin), `Win32_BIOS`, `Confirm-
 
 ### FIR-002 — Secure Boot mati / key sudah dihapus (indikasi ex-refurbish)
 - **Klaim:** "Secure Boot tidak aktif dan key-nya kosong — pola unit yang pernah di-reset pabrik/toko."
-- **Bukti:** `Confirm-SecureBootUEFI` = False, `SetupMode` = 1, `PK` tidak ada.
+- **Bukti:** `HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot\State\UEFISecureBootEnabled` = 0 (DWORD), `SetupMode` = 1, `PK` tidak ada.
 - **Verifikasi manual:** `msinfo32` → *Secure Boot State*; atau masuk BIOS → tab Security.
 - **Risiko positif palsu:** banyak pengguna sengaja mematikan untuk Linux/dual-boot.
+- **Koreksi (2026-12-11):** dokumentasi awal menyatakan aturan ini **butuh admin** karena `Confirm-SecureBootUEFI` ditolak ("Unable to set proper privileges"). Itu keliru: status Secure Boot juga dicatat Windows di registry dan **bisa dibaca tanpa elevasi** — sudah diverifikasi di mesin referensi (nilainya `0`). Yang tetap butuh admin hanyalah keberadaan `PK`, yang dibaca lewat NVRAM (`Get-SecureBootUEFI -Name PK`) dan tidak disimpan di registry. Karena itu implementasi memakai tiga keadaan: (0 + PK hilang) = `Warn`, (0 + PK ada) = `Notice`, (0 + PK tidak terbaca) = `Notice` dengan klaim eksplisit bahwa hal itu tidak bisa disimpulkan.
 
 ### FIR-003 — Tanggal BIOS terlalu tua untuk model yang diklaim
 - **Klaim:** "BIOS versi [x], rilis [tahun]. Model ini dirilis [tahun]. Kemungkinan unit stok lama atau board ganti."
@@ -200,36 +207,41 @@ Sumber: `Win32_ComputerSystem`, `Win32_BaseBoard`, `Win32_SystemEnclosure`,
 
 ### IDN-002 — Serial number placeholder
 - **Klaim:** "Serial number sistem masih placeholder pabrik — board kemungkinan diganti."
-- **Bukti:** nilai seperti `To be filled by O.E.M.`, `Default string`, `System Serial Number`, `0123456789`, kosong.
+- **Bukti:** nilai seperti `To be filled by O.E.M.`, `Default string`, `System Serial Number`, `0123456789`, `None`, `N/A`, `Invalid`, `Unknown`.
 - **Verifikasi manual:** cocokkan dengan stiker di bodi bawah laptop.
+- **Catatan implementasi:** serial **kosong** tidak dianggap placeholder. Kosong berarti "tidak terbaca" — menuduh board diganti berdasarkan field yang tidak terbaca adalah kesalahan yang justru paling sering dilakukan tool diagnosa lain.
+- **Severity:** `Warn`, keyakinan `Medium`, naik bila `IDN-004`/`FIR-005` ikut muncul.
 
 ### IDN-003 — Serial di software ≠ serial di bodi
 - **Klaim:** "Serial di sistem beda dengan yang tertera di bodi — board atau casing sudah ditukar."
 - **Bukti:** `Win32_BIOS.SerialNumber` / `Win32_BaseBoard.SerialNumber` vs input manual pengguna (foto stiker).
 - **Verifikasi manual:** foto stiker bawah + `wmic bios get serialnumber`.
-- **Catatan:** butuh input manusia — jangan pernah menebak.
+- **Catatan:** butuh input manusia — jangan pernah menebak. **Belum diimplementasikan** karena alasan itu.
 
 ### IDN-004 — Model string tidak konsisten antar field
 - **Klaim:** "Nama model di sistem tidak cocok dengan SKU/baseboard."
 - **Bukti:** `Win32_ComputerSystem.Model` vs `SystemSKUNumber` vs `Win32_BaseBoard.Product`.
 - **Verifikasi manual:** `wmic computersystem get model,manufacturer`; `wmic baseboard get product`.
+- **Catatan implementasi:** SKU dan baseboard yang **sepakat** satu sama lain dianggap normal walau namanya beda dari nama pemasaran model. Pabrikan memang memakai kode board internal yang tidak muncul di nama model, dan menuduh berdasarkan itu akan menghasilkan positif palsu hampir setiap kali.
 
 ### IDN-005 — RAM tidak sesuai konfigurasi pabrik
 - **Klaim:** "Unit ini seharusnya dual-channel X GB; yang terpasang cuma 1 keping Y GB."
-- **Bukti:** jumlah modul, kapasitas total, `PartNumber`, `Speed`, `BankLabel`.
+- **Bukti:** jumlah modul (`Win32_PhysicalMemory`) vs jumlah slot (`Win32_PhysicalMemoryArray.MemoryDevices`), ditambah kapasitas total dan `DeviceLocator`.
 - **Verifikasi manual:** Task Manager → Memory → *Slots used*; atau `wmic memorychip get capacity,speed,partnumber,banklabel`.
 - **Risiko positif palsu:** varian memang dijual single-channel.
+- **Severity:** `Notice` dengan keyakinan `High` — dua kelas WMI berbeda (kemampuan platform vs isi terpasang) yang sepakat, jadi tidak bisa dijelaskan oleh salah baca satu sumber.
 
 ### IDN-006 — RAM lebih lambat dari spesifikasi seri
 - **Klaim:** "RAM berjalan di [x] MT/s, spek seri ini [y] MT/s."
 - **Bukti:** `Win32_PhysicalMemory.Speed` / `ConfiguredClockSpeed` vs spek CPU/platform.
 - **Verifikasi manual:** Task Manager → Memory → *Speed*.
+- **Catatan implementasi:** hanya menyala di bawah 2400 MT/s (ambang DDR4 konservatif), dan **hanya `Info`** dengan keyakinan `Low`. RAM yang berjalan di JEDEC default tanpa XMP adalah hal normal, bukan cacat.
 
 ### IDN-007 — Lisensi Windows tidak aktif / key tidak ada
 - **Klaim:** "Tidak ada OEM key tertanam dan Windows tidak aktif — lisensi kemungkinan dicabut."
 - **Bukti:** `OA3xOriginalProductKey` kosong + status aktivasi.
 - **Verifikasi manual:** `slmgr /dlv`, Settings → Activation.
-- **PENTING:** key adalah **data sensitif** — hanya status ada/tidak, **jangan pernah** ditampilkan atau disimpan default.
+- **PENTING:** key adalah **data sensitif** — hanya status ada/tidak, **jangan pernah** ditampilkan atau disimpan default. Implementasi memeriksa `([bool](OA3xOriginalProductKey))` di dalam PowerShell, sehingga nilai key tidak pernah keluar dari proses itu; ada test yang memastikan tidak satu pun field bukti memuat nilai berbentuk key.
 
 ---
 
@@ -342,18 +354,44 @@ temuan bisa diverifikasi ulang dengan `powercfg`, `wmic`, dan Notepad.
 
 ---
 
-## 9. Urutan implementasi (berdasarkan nilai vs usaha)
+## 9. Status implementasi & urutan kerja
 
-| Prioritas | Finding | Usaha | Alasan |
-|---|---|---|---|
-| 1 | `BAT-001..006` | Rendah | parse XML, tanpa admin, fixture sudah ada |
-| 2 | `IDN-001..005` | Rendah | WMI/CIM langsung |
-| 3 | `FIR-001, FIR-002` | Sedang | butuh elevate; paling berdampak untuk pembeli |
-| 4 | `KEY-001, KEY-004` | Sedang | rekaman Raw Input, butuh sesi tes terpandu |
-| 5 | `STO-001..003` | Tinggi | SMART tanpa `smartctl` itu bagian tersulit |
-| 6 | `STO-004..005` | Sedang | butuh tabel kurasi per model (kerja data) |
-| 7 | `FIR-003..005`, `IDN-006..007` | Rendah | pelengkap |
+Per 2026-12-11, yang **sudah jalan dan teruji di mesin nyata**:
 
-Yang **tidak** dikerjakan di v1: display, thermal, stress test. Bukan karena tidak
+| Finding | Status | Catatan |
+|---|---|---|
+| `BAT-001` siklus vs umur | ✅ jalan | butuh `--age-years` |
+| `BAT-002` tanggal produksi kosong | ✅ jalan | `Notice`, sengaja lemah |
+| `BAT-003` kapasitas turun | ✅ jalan | |
+| `BAT-004` FCC > design | ✅ jalan | |
+| `BAT-005` lompatan riwayat | ✅ jalan | 2 pemicu; pemicu 2 tidak menyala di mesin referensi (6,43% < 8%) |
+| `BAT-006` runtime terukur | ✅ jalan | dari `<EnergyDrains>`, bukan `<RuntimeEstimates>` |
+| `IDN-001` BIOS vs instal OS | ✅ jalan | keluar 63 bulan di mesin referensi |
+| `IDN-002` serial placeholder | ✅ jalan | serial kosong **tidak** dianggap placeholder |
+| `IDN-004` model/SKU/board | ✅ jalan | SKU↔board sepakat = normal |
+| `IDN-005` populasi RAM | ✅ jalan | `High` karena 2 kelas WMI |
+| `IDN-006` kecepatan RAM | ✅ jalan | `Info` saja |
+| `IDN-007` lisensi | ✅ jalan | key tidak pernah dibaca |
+| `FIR-002` Secure Boot | ✅ jalan | dari registry, **tanpa admin** (koreksi dokumentasi) |
+| `FIR-005` UUID tidak wajar | ✅ jalan | |
+| `correlate` | ✅ jalan | dipanggil dari CLI, ikut sidik isi |
+| `--show-identity` / redaksi | ✅ jalan | redaksi default aktif |
+| `run --fail-on` | ✅ jalan | exit 1 bila ada temuan ≥ ambang |
+
+Belum:
+
+| Finding | Penghalang |
+|---|---|
+| `STO-001..003` | SMART butuh admin (IOCTL); `smartctl` tidak ada |
+| `STO-004..005` | butuh tabel kurasi per model |
+| `FIR-001` | baca NVRAM lewat `GetFirmwareEnvironmentVariableW` ditolak tanpa elevasi (err 1314) |
+| `FIR-003..004` | butuh tabel tanggal rilis BIOS per model |
+| `IDN-003` | butuh input manusia (foto stiker) — jangan menebak |
+| `KEY-001..004` | butuh sesi tes terpandu (raw input) |
+
+Urutan kalau dilanjutkan: `KEY-001` (paling unik, tanpa admin) → `STO-004/005`
+(kerja data) → `FIR-003/004` (kerja data) → `STO-001..003` (butuh admin).
+
+Yang **tidak** dikerjakan: display, thermal, stress test. Bukan karena tidak
 mungkin, tapi karena hasilnya tidak bisa dipertanggungjawabkan dalam 5 menit di
 meja penjual — dan itu melanggar aturan `how_to_verify`.

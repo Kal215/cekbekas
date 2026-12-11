@@ -3,10 +3,11 @@
 **Alat periksa laptop bekas: bukan "skor kesehatan", tapi daftar inkonsistensi
 yang bisa kamu buktikan sendiri ke penjual.**
 
-> Status: **v0.1 belum rilis — mesin inti + CLI baterai & identitas sudah jalan.**
-> Bisa dibangun dan dijalankan hari ini (`cargo test` → 64 test hijau, `clippy`
-> nol warning). Modul storage/firmware/input masih di roadmap. Jangan pakai untuk
-> transaksi uang sampai bagian "Rencana rilis" di bawah terisi semua.
+> Status: **v0.1 belum rilis — modul baterai, identitas, dan firmware sudah jalan
+> di mesin nyata.** Bisa dibangun dan dijalankan hari ini (`cargo test` → 113 test
+> hijau, `clippy` nol warning). Modul storage/input masih di roadmap karena
+> butuh hak admin atau sesi tes terpandu. Jangan pakai untuk transaksi uang
+> sampai bagian "Rencana rilis" di bawah terisi semua.
 
 ---
 
@@ -91,27 +92,28 @@ ar     = "C:\\path\\ke\\llvm-mingw\\bin\\llvm-ar.exe"
 | Perintah | Guna |
 |---|---|
 | `cekbekas battery --report <battery.xml> [--age-years N]` | analisis `powercfg /batteryreport /xml`, hasilkan laporan ber-digest |
-| `cekbekas run [--report <battery.xml>]` | jalankan semua modul yang tersedia di mesin ini |
+| `cekbekas run [--report <battery.xml>] [--age-years N] [--show-identity] [--fail-on <sev>]` | jalankan semua modul yang tersedia di mesin ini |
 | `cekbekas verify <laporan.txt>` | cek apakah laporan masih utuh (exit 1 kalau diubah) |
 | `--fail-on info\|notice\|warn\|critical` | jadikan temuan ≥ ambang sebagai exit code 1 (untuk gerbang CI) |
+| `--show-identity` | tampilkan serial/UUID apa adanya (default: disamarkan jadi sha256 pendek) |
 
 Contoh keluaran nyata ada di `docs/FINDINGS.md` §5 (studi kasus RedmiBook).
 
 ## Rencana rilis
 
-- v0.1: baterai + identitas + laporan ber-digest + `verify` ← **inti sudah jalan**
-- v0.2: firmware (deteksi kunci BIOS) + keyboard phantom-repeat
-- v0.3: storage SMART
+- v0.1: baterai + identitas + firmware + laporan ber-digest + `verify` ← **sudah jalan**
+- v0.2: keyboard phantom-repeat (butuh sesi tes terpandu)
+- v0.3: storage SMART (butuh hak admin)
 
 ### Modul yang sudah menghasilkan temuan
 
 | Modul | Aturan | Status |
 |---|---|---|
-| `battery` | BAT-001 (siklus vs umur), BAT-002 (tanggal produksi kosong), BAT-003/004 (wear) | jalan, diuji dengan fixture nyata |
-| `identity` | IDN-001 (BIOS jauh lebih tua dari instal OS) | jalan, diuji dengan fixture nyata |
-| `storage` | STO-001..005 | belum (butuh SMART, sering butuh elevate) |
-| `firmware` | FIR-001..005 | belum |
-| `input` | KEY-001..004 | belum |
+| `battery` | BAT-001..006 (siklus vs umur, tanggal kosong, wear, FCC>design, lompatan riwayat, runtime terukur) | jalan, diuji dengan fixture nyata |
+| `identity` | IDN-001/002/004/005/006/007 (BIOS vs instal OS, serial placeholder, model/SKU/board, populasi RAM, kecepatan RAM, lisensi) | jalan, diuji dengan fixture nyata |
+| `firmware` | FIR-002 (Secure Boot, **tanpa admin**), FIR-005 (UUID tidak wajar); FIR-001 butuh admin | jalan, diuji dengan fixture nyata |
+| `storage` | STO-001..005 | belum (SMART butuh admin) |
+| `input` | KEY-001..004 | belum (butuh sesi tes terpandu) |
 
 ## Cara kerja laporan ber-digest
 

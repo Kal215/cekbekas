@@ -10,10 +10,37 @@
 //!   dan laporan lalu ditandai `sensitive: true`.
 //! - Daftar batas (`LIMITS.md`) wajib ada di setiap laporan.
 
-use cekbekas_core::{Finding, ModuleId, ModuleStatus, Severity, Tally};
+use cekbekas_core::{Evidence, Finding, ModuleId, ModuleStatus, Severity, Tally};
 use std::fmt::Write as _;
 
 use crate::sha256::sha256;
+
+/// Field bukti yang memuat identitas unik perangkat dan karenanya disamarkan.
+///
+/// Daftar ini eksplisit, bukan pola tebak-tebakan: field yang tidak ada di sini
+/// dicetak apa adanya. Yang masuk adalah nilai yang bisa dipakai melacak unit
+/// atau pemiliknya (serial, UUID, service tag), bukan angka teknis seperti
+/// kapasitas atau siklus.
+pub const IDENTITY_FIELDS: &[&str] = &[
+    "Win32_BIOS.SerialNumber",
+    "BIOS.SerialNumber",
+    "Win32_BaseBoard.SerialNumber",
+    "BaseBoard.SerialNumber",
+    "Win32_SystemEnclosure.SerialNumber",
+    "SystemEnclosure.SerialNumber",
+    "Win32_ComputerSystemProduct.UUID",
+    "UUID",
+    "hardware_id",
+    "HardwareID",
+];
+
+/// Apakah nilai field ini termasuk identitas perangkat.
+#[must_use]
+pub fn is_identity_field(field: &str) -> bool {
+    IDENTITY_FIELDS
+        .iter()
+        .any(|f| f.eq_ignore_ascii_case(field))
+}
 
 /// Batas yang selalu ikut dilaporkan, disalin dari `docs/LIMITS.md`.
 pub const LIMITS_SUMMARY: &[&str] = &[
@@ -69,6 +96,11 @@ pub struct Machine {
     pub os_caption: String,
     pub os_build: String,
     pub os_install_date: String,
+    /// Serial yang dilaporkan BIOS. Hanya dicetak bila laporan **tidak**
+    /// disamarkan, karena dipakai membuktikan laporan ini milik unit yang mana.
+    pub serial: String,
+    /// UUID sistem, alasan sama.
+    pub uuid: String,
 }
 
 /// Laporan lengkap.
@@ -77,27 +109,69 @@ pub struct Report {
     pub generated_at: String,
     pub machine: Machine,
     pub modules: Vec<ModuleSection>,
-    pub sensitive: bool,
+    /// Kesimpulan hasil korelasi antar-finding (`correlate::evaluate`).
+    ///
+    /// Disimpan lengkap dengan keyakinan dan ID penyusunnya, bukan hanya teks:
+    /// pembaca harus bisa menelusuri kesimpulan ini kembali ke temuan yang
+    /// sudah tercetak dengan bukti masing-masing. Korelasi tidak pernah
+    /// menciptakan klaim baru — ia hanya menyebut pola.
+    pub conclusions: Vec<cekbekas_core::correlate::Match>,
+    /// Apakah identitas perangkat disamarkan. **Default aktif.**
+    pub redact: bool,
     pub digest: String,
 }
 
 impl Report {
     /// Bangun laporan lalu hitung digest-nya.
+    ///
+    /// Redaksi identitas menyala secara default: laporan ini dirancang untuk
+    /// ditunjukkan ke penjual, diunggah ke forum, atau dilampirkan di tiket —
+    /// dan serial/UUID bukan milik pembuat laporan untuk disebarkan.
     #[must_use]
     pub fn new(
         generated_at: impl Into<String>,
         machine: Machine,
         modules: Vec<ModuleSection>,
     ) -> Self {
+        let all: Vec<Finding> = modules.iter().flat_map(|m| m.findings.clone()).collect();
+        let conclusions = cekbekas_core::correlate::evaluate(&all);
         let mut r = Self {
             generated_at: generated_at.into(),
             machine,
             modules,
-            sensitive: false,
+            conclusions,
+            redact: true,
             digest: String::new(),
         };
         r.digest = r.compute_text_digest();
         r
+    }
+
+    /// Tampilkan identitas perangkat apa adanya (`--show-identity`).
+    #[must_use]
+    pub fn with_identity(mut self) -> Self {
+        self.redact = false;
+        self.digest = self.compute_text_digest();
+        self
+    }
+
+    /// Nilai bukti sebagaimana akan dicetak: disamarkan bila perlu.
+    ///
+    /// Penyamaran memakai hash, bukan bintang: dua laporan dari unit yang sama
+    /// tetap menghasilkan token yang sama, sehingga laporan bisa dibandingkan
+    /// (mis. memastikan penjual mengirim laporan dari unit yang benar) tanpa
+    /// pernah memuat nomor serinya.
+    #[must_use]
+    fn shown(&self, e: &Evidence) -> String {
+        if !self.redact || !is_identity_field(e.field) {
+            return e.value.clone();
+        }
+        if e.value.trim().is_empty() {
+            return e.value.clone();
+        }
+        let full = hex_digest(&sha256(e.value.as_bytes()));
+        let short = full.trim_start_matches("sha256:").to_string();
+        format!("sha256:{}…", &short[..12])
     }
 
     /// Semua finding, lintas modul.
@@ -129,8 +203,18 @@ impl Report {
             self.machine.bios_date,
             self.machine.os_build,
             self.machine.os_install_date,
-            self.sensitive
+            self.redact
         );
+        // Identitas ikut sidik isi hanya saat ditampilkan: kalau tidak, laporan
+        // yang sama sekali tidak memuat serial akan punya sidik berbeda hanya
+        // karena mesinnya kebetulan melaporkan serial lain di balik layar.
+        if !self.redact {
+            let _ = writeln!(
+                s,
+                "identity\t{}\t{}",
+                self.machine.serial, self.machine.uuid
+            );
+        }
         for m in &self.modules {
             let _ = writeln!(s, "module\t{}\t{}", m.module, m.status);
             if let Some(d) = &m.status_detail {
@@ -150,13 +234,24 @@ impl Report {
                 let mut ev: Vec<String> = f
                     .evidence()
                     .iter()
-                    .map(|e| format!("{}:{}={}", e.source, e.field, e.value))
+                    .map(|e| format!("{}:{}={}", e.source, e.field, self.shown(e)))
                     .collect();
                 ev.sort();
                 for line in ev {
                     let _ = writeln!(s, "evidence\t{line}");
                 }
             }
+        }
+        // Kesimpulan ikut sidik isi: dua laporan yang menyimpulkan hal berbeda
+        // tidak boleh punya sidik sama, walau daftar temuannya identik.
+        for c in &self.conclusions {
+            let _ = writeln!(
+                s,
+                "conclusion\t{:?}\t{}\t{}",
+                c.confidence,
+                c.ids.join("+"),
+                c.conclusion
+            );
         }
         s
     }
@@ -223,6 +318,30 @@ impl Report {
         s
     }
 
+    /// Blok identitas di kepala laporan. Dipisah dari `render_body` semata-mata
+    /// agar mudah dibaca: aturannya sendiri cuma satu — nilai mentah hanya
+    /// keluar di mode `--show-identity`, dan mode itu selalu memberi peringatan.
+    fn render_identity_block(&self, s: &mut String) {
+        if self.redact {
+            let _ = writeln!(
+                s,
+                "identitas: disamarkan (serial/UUID tampil sebagai sha256 pendek; \
+                 pakai --show-identity bila perlu)"
+            );
+            return;
+        }
+        let _ = writeln!(
+            s,
+            "PERHATIAN: laporan ini memuat identitas perangkat apa adanya."
+        );
+        if !self.machine.serial.is_empty() {
+            let _ = writeln!(s, "  serial BIOS: {}", self.machine.serial);
+        }
+        if !self.machine.uuid.is_empty() {
+            let _ = writeln!(s, "  UUID sistem: {}", self.machine.uuid);
+        }
+    }
+
     /// Badan laporan tanpa baris `digest:` — inilah yang di-hash.
     #[must_use]
     fn render_body(&self) -> String {
@@ -254,12 +373,7 @@ impl Report {
             self.machine.manufacturer, self.machine.model, bios, os
         );
         let _ = writeln!(s, "diperiksa: {}", self.generated_at);
-        if self.sensitive {
-            let _ = writeln!(
-                s,
-                "PERHATIAN: laporan ini memuat identitas perangkat (serial/UUID)."
-            );
-        }
+        self.render_identity_block(&mut s);
         let _ = writeln!(s);
 
         for m in &self.modules {
@@ -284,7 +398,13 @@ impl Report {
                 let _ = writeln!(s, "        {}", wrap(f.claim(), 72, 8));
                 let _ = writeln!(s, "        bukti:");
                 for e in f.evidence() {
-                    let _ = writeln!(s, "          - {}.{} = {}", e.source, e.field, e.value);
+                    let _ = writeln!(
+                        s,
+                        "          - {}.{} = {}",
+                        e.source,
+                        e.field,
+                        self.shown(e)
+                    );
                 }
                 let _ = writeln!(s, "        cek sendiri: {}", wrap(f.how_to_verify(), 72, 8));
                 let _ = writeln!(
@@ -292,6 +412,24 @@ impl Report {
                     "        salah tuduh bila: {}",
                     wrap(f.false_positive(), 72, 8)
                 );
+            }
+            let _ = writeln!(s);
+        }
+
+        // Kesimpulan korelasi sengaja diletakkan sebelum ringkasan: inilah satu-
+        // satunya bagian yang menjawab "jadi unit ini kenapa?" alih-alih
+        // "ada berapa temuan". Isinya tidak pernah klaim baru — hanya pola dari
+        // finding yang sudah tercetak lengkap dengan buktinya di atas.
+        if !self.conclusions.is_empty() {
+            let _ = writeln!(s, "Kesimpulan (dari pola antar-temuan):");
+            for c in &self.conclusions {
+                let _ = writeln!(
+                    s,
+                    "  - [{}] {}",
+                    c.confidence.label(),
+                    wrap(c.conclusion, 70, 4)
+                );
+                let _ = writeln!(s, "    dari: {}", c.ids.join(" + "));
             }
             let _ = writeln!(s);
         }
@@ -379,6 +517,17 @@ mod tests {
             .unwrap()
     }
 
+    fn mk_f(id: &'static str, module: ModuleId, conf: cekbekas_core::Confidence) -> Finding {
+        Finding::builder(id, module, Severity::Warn, "klaim")
+            .confidence(conf)
+            .evidence(Evidence::new("src-a", "f", "1"))
+            .evidence(Evidence::new("src-b", "f", "2"))
+            .how_to_verify("cek")
+            .false_positive("sah")
+            .build()
+            .unwrap()
+    }
+
     fn sample_report() -> Report {
         Report::new(
             "2026-12-10T19:40:00+07:00",
@@ -390,6 +539,8 @@ mod tests {
                 os_caption: "Windows 11 Home".into(),
                 os_build: "10.0.26300".into(),
                 os_install_date: "2026-08-30".into(),
+                serial: String::new(),
+                uuid: String::new(),
             },
             vec![ModuleSection {
                 module: ModuleId::Battery,
@@ -479,6 +630,209 @@ mod tests {
         assert!(text.contains("Yang TIDAK diperiksa"));
         assert!(text.contains("dead pixel"));
         assert!(text.contains("thermal throttling"));
+    }
+
+    #[test]
+    fn identity_is_redacted_by_default() {
+        // Invarian privasi: laporan default tidak boleh memuat serial apa adanya.
+        let mut r = sample_report();
+        r.modules[0].findings[0] = Finding::builder(
+            "IDN-002",
+            ModuleId::Identity,
+            Severity::Warn,
+            "serial placeholder",
+        )
+        .confidence(cekbekas_core::Confidence::Medium)
+        .evidence(Evidence::new(
+            "wmi-SMBIOS",
+            "BIOS.SerialNumber",
+            "37663/31Z400397",
+        ))
+        .how_to_verify("wmic bios get serialnumber")
+        .false_positive("unit rakitan")
+        .build()
+        .unwrap();
+        r.digest = r.compute_text_digest();
+
+        let text = r.render_text();
+        assert!(
+            !text.contains("37663/31Z400397"),
+            "serial tidak boleh muncul di laporan default:\n{text}"
+        );
+        assert!(text.contains("sha256:"), "nilai disamarkan, bukan dihapus");
+        assert!(text.contains("disamarkan"));
+    }
+
+    #[test]
+    fn show_identity_reveals_values_and_says_so() {
+        let mut r = sample_report().with_identity();
+        r.modules[0].findings[0] = Finding::builder(
+            "IDN-002",
+            ModuleId::Identity,
+            Severity::Warn,
+            "serial placeholder",
+        )
+        .confidence(cekbekas_core::Confidence::Medium)
+        .evidence(Evidence::new(
+            "wmi-SMBIOS",
+            "BIOS.SerialNumber",
+            "37663/31Z400397",
+        ))
+        .how_to_verify("wmic bios serialnumber")
+        .false_positive("unit rakitan")
+        .build()
+        .unwrap();
+        r.digest = r.compute_text_digest();
+
+        let text = r.render_text();
+        assert!(text.contains("37663/31Z400397"));
+        assert!(text.contains("PERHATIAN"));
+    }
+
+    #[test]
+    fn show_identity_prints_machine_serial_and_uuid() {
+        let mut r = sample_report().with_identity();
+        r.machine.serial = "37663/31Z400397".into();
+        r.machine.uuid = "2E759177-DDA7-4B76-B5CA-494DD743BD33".into();
+        r.digest = r.compute_text_digest();
+        let text = r.render_text();
+        assert!(text.contains("37663/31Z400397"));
+        assert!(text.contains("2E759177-DDA7-4B76-B5CA-494DD743BD33"));
+        assert!(text.contains("PERHATIAN"));
+    }
+
+    #[test]
+    fn default_report_never_shows_machine_serial_even_if_present() {
+        let mut r = sample_report();
+        r.machine.serial = "37663/31Z400397".into();
+        r.machine.uuid = "2E759177-DDA7-4B76-B5CA-494DD743BD33".into();
+        r.digest = r.compute_text_digest();
+        let text = r.render_text();
+        assert!(!text.contains("37663/31Z400397"), "{text}");
+        assert!(!text.contains("2E759177"), "{text}");
+    }
+
+    #[test]
+    fn verify_text_detects_tampered_serial_in_identity_mode() {
+        // Mode --show-identity memuat serial, jadi mengubahnya harus ketahuan.
+        let mut r = sample_report().with_identity();
+        r.machine.serial = "AAAA".into();
+        r.machine.uuid = "BBBB".into();
+        r.digest = r.compute_text_digest();
+        let text = r.render_text();
+        let tampered = text.replace("serial BIOS: AAAA", "serial BIOS: ZZZZ");
+        assert_ne!(text, tampered);
+        let (claimed, actual) = Report::verify_text(&tampered).unwrap();
+        assert_ne!(claimed, actual);
+    }
+
+    #[test]
+    fn redaction_token_is_stable_for_same_serial() {
+        // Dua laporan unit yang sama harus bisa dibandingkan walau disamarkan.
+        let mut a = sample_report();
+        let e = Evidence::new("wmi-SMBIOS", "BIOS.SerialNumber", "ABC123");
+        let mut b = sample_report();
+        a.redact = true;
+        b.redact = true;
+        assert_eq!(a.shown(&e), b.shown(&e));
+        assert!(a.shown(&e).starts_with("sha256:"));
+    }
+
+    #[test]
+    fn non_identity_fields_are_never_redacted() {
+        let r = sample_report();
+        let e = Evidence::new("powercfg-xml", "CycleCount", "1");
+        assert_eq!(r.shown(&e), "1", "angka teknis harus tetap terbaca");
+    }
+
+    #[test]
+    fn conclusions_appear_when_pattern_matches() {
+        // Pattern BAT-001+BAT-002+IDN-001 harus muncul sebagai kesimpulan.
+        let r = Report::new(
+            "2026-12-11T00:00:00Z",
+            Machine::default(),
+            vec![
+                ModuleSection {
+                    module: ModuleId::Battery,
+                    status: "ok".into(),
+                    status_detail: None,
+                    findings: vec![
+                        mk_f(
+                            "BAT-001",
+                            ModuleId::Battery,
+                            cekbekas_core::Confidence::Medium,
+                        ),
+                        mk_f("BAT-002", ModuleId::Battery, cekbekas_core::Confidence::Low),
+                    ],
+                },
+                ModuleSection {
+                    module: ModuleId::Identity,
+                    status: "ok".into(),
+                    status_detail: None,
+                    findings: vec![mk_f(
+                        "IDN-001",
+                        ModuleId::Identity,
+                        cekbekas_core::Confidence::High,
+                    )],
+                },
+            ],
+        );
+        let text = r.render_text();
+        assert!(text.contains("Kesimpulan"));
+        assert!(
+            text.contains("aftermarket"),
+            "pola refresh harus muncul:\n{text}"
+        );
+    }
+
+    #[test]
+    fn no_conclusions_block_when_no_pattern_matches() {
+        let text = sample_report().render_text();
+        assert!(!text.contains("Kesimpulan (dari pola"));
+    }
+
+    #[test]
+    fn conclusions_are_part_of_content_digest() {
+        // Dua laporan dengan temuan identik tetapi kesimpulan berbeda tidak
+        // boleh punya sidik isi yang sama.
+        let mut r = self::tests::sample_report();
+        let before = r.compute_digest();
+        r.conclusions.push(cekbekas_core::correlate::Match {
+            conclusion: "kesimpulan tambahan",
+            confidence: cekbekas_core::Confidence::Medium,
+            ids: vec!["BAT-001", "IDN-001"],
+        });
+        assert_ne!(r.compute_digest(), before);
+    }
+
+    #[test]
+    fn conclusions_show_confidence_and_sources() {
+        let r = Report::new(
+            "2026-12-11T00:00:00Z",
+            Machine::default(),
+            vec![ModuleSection {
+                module: ModuleId::Battery,
+                status: "ok".into(),
+                status_detail: None,
+                findings: vec![
+                    mk_f(
+                        "BAT-001",
+                        ModuleId::Battery,
+                        cekbekas_core::Confidence::Medium,
+                    ),
+                    mk_f("BAT-002", ModuleId::Battery, cekbekas_core::Confidence::Low),
+                    mk_f(
+                        "IDN-001",
+                        ModuleId::Identity,
+                        cekbekas_core::Confidence::High,
+                    ),
+                ],
+            }],
+        );
+        let text = r.render_text();
+        assert!(text.contains("dari: BAT-001 + BAT-002 + IDN-001"), "{text}");
+        // Keyakinan kesimpulan harus tercetak, bukan disembunyikan.
+        assert!(text.contains("[medium]") || text.contains("[low]") || text.contains("[high]"));
     }
 
     #[test]
