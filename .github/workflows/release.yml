@@ -1,0 +1,97 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: cekbekas.exe
+            rustflags: ""
+          - os: ubuntu-latest
+            artifact: cekbekas
+            rustflags: ""
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release -p cekbekas-cli
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+
+      # Smoke test: binary yang tidak bisa jalan lebih buruk daripada tidak ada
+      # rilis. `--help` dan `verify` tidak butuh Windows API, jadi bisa diuji
+      # di runner mana pun.
+      - name: Smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="target/release/${{ matrix.artifact }}"
+          "$BIN" --help > /dev/null
+          "$BIN" --version 2>/dev/null || true
+          # `verify` pada laporan rusak harus exit != 0, bukan panic.
+          # Pakai $RUNNER_TEMP: path gaya /tmp tidak selalu terbaca binary
+          # Windows native (MSYS translation mati di runner GitHub).
+          echo "bukan laporan" > "$RUNNER_TEMP/not-a-report.txt"
+          if "$BIN" verify "$RUNNER_TEMP/not-a-report.txt"; then
+            echo "::error::verify menerima file yang bukan laporan"
+            exit 1
+          fi
+
+      - name: Package
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME:-manual}"
+          OS="${{ matrix.os }}"
+          NAME="cekbekas-${TAG}-${OS}"
+          mkdir -p "dist/${NAME}"
+          cp "target/release/${{ matrix.artifact }}" "dist/${NAME}/"
+          cp README.md LICENSE "dist/${NAME}/"
+          cp -r docs "dist/${NAME}/"
+          cd dist
+          if [ "$OS" = "windows-latest" ]; then
+            7z a "${NAME}.zip" "${NAME}" > /dev/null
+            echo "ASSET=dist/${NAME}.zip" >> "$GITHUB_ENV"
+          else
+            tar czf "${NAME}.tar.gz" "${NAME}"
+            echo "ASSET=dist/${NAME}.tar.gz" >> "$GITHUB_ENV"
+          fi
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.os }}
+          path: ${{ env.ASSET }}
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.ASSET }}
+          # Isi catatan rilis ditulis manual sebelum tag dibuat; workflow hanya
+          # melampirkan binary. Catatan otomatis cenderung mengklaim lebih
+          # daripada yang benar-benar diuji.
+          draft: false
+          fail_on_unmatched_files: true

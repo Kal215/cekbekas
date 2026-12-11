@@ -1,11 +1,15 @@
 # cekbekas
 
+[![CI](https://github.com/Kal215/cekbekas/actions/workflows/ci.yml/badge.svg)](https://github.com/Kal215/cekbekas/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Kal215/cekbekas)](https://github.com/Kal215/cekbekas/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 **Alat periksa laptop bekas: bukan "skor kesehatan", tapi daftar inkonsistensi
 yang bisa kamu buktikan sendiri ke penjual.**
 
 > Status: **v0.3 belum rilis — modul baterai, identitas, firmware, keyboard, dan
 > identitas storage sudah jalan di mesin nyata.** Bisa dibangun dan dijalankan hari
-> ini (`cargo test` → 155 test hijau, `clippy` nol warning). Kondisi drive (SMART)
+> ini (`cargo test` → 162 test hijau, `clippy` nol warning). Kondisi drive (SMART)
 > masih di roadmap karena butuh hak admin — yang sudah jalan adalah pemeriksaan
 > **kapasitas drive vs konfigurasi pabrik**. Jangan pakai untuk transaksi uang
 > sampai bagian "Rencana rilis" di bawah terisi semua.
@@ -29,15 +33,56 @@ Bukan memberi skor. Membandingkan beberapa sumber data satu sama lain, lalu
 melaporkan **di mana ceritanya tidak nyambung** — dengan bukti mentah dan cara
 verifikasi manual untuk tiap temuan.
 
+Keluaran **nyata** dari `cekbekas run --age-years 5.5` pada RedmiBook 15 milik
+penulis (ditempel apa adanya; tanda `…` hanya memotong teks yang panjang):
+
 ```
-[WARN] BAT-001  Baterai kemungkinan sudah diganti, atau counter siklus di-reset
-                bukti: CycleCount=1, wear=6.21%, BIOS 2021
-                cek sendiri: powercfg /batteryreport → bandingkan Cycle Count
-                false positive: laptop selalu di charger, jarang pakai baterai
-[CRIT] FIR-001  BIOS terkunci password
-                bukti: variabel Setup tidak bisa dibaca tanpa elevate (err 1314)
-                cek sendiri: masuk BIOS (F2), coba ubah satu setting lalu simpan
+[battery] ok
+  [WARN] BAT-001  (high)
+        Siklus baterai tidak konsisten dengan umur perangkat: 1 siklus untuk
+        perangkat berumur 5.5 tahun (perkiraan wajar 1375), sementara kapasitas
+        sudah turun 3.95%. Baterai kemungkinan sudah diganti, atau penghitung
+        siklusnya pernah di-reset.
+        bukti:
+          - powercfg-xml.CycleCount = 1
+          - powercfg-xml.WearPercent = 3.95
+          - powercfg-xml.DeviceAgeYears = 5.5
+        cek sendiri: Jalankan `powercfg /batteryreport`, buka file HTML-nya, catat
+        Cycle Count dan Full Charge Capacity …
+        salah tuduh bila: Laptop yang selalu terpasang charger dan hampir tidak
+        pernah memakai baterai bisa melaporkan siklus sangat rendah …
+
+[storage] partial
+      tidak terbaca: kondisi drive (SMART: jam pakai, write total, sektor rusak)
+                     butuh hak admin; yang diperiksa di sini hanya identitasnya
+      drive: SanDisk SD9SN8W128G1102 128 GB SATA
+  [NOTE] STO-004  (medium)
+        Drive terpasang 128 GB, sementara seri ini dijual pabrik dengan
+        kapasitas 256 atau 512 GB. Drive yang lebih kecil dari konfigurasi
+        terkecil adalah pola umum unit yang disiapkan ulang untuk dijual dengan
+        komponen murah.
+        bukti:
+          - wmi-diskdrive.factory_capacities_gb = 256,512
+          - kurasi-pabrik.source = https://www.mi.com/global/product/redmibook-15/specs/
+          - kurasi-pabrik.curated_on = 2026-12-11
+
+Kesimpulan (dari pola antar-temuan):
+  - [high] Drive bukan konfigurasi pabrik, hanya satu slot RAM terisi, dan OS
+    diinstal jauh setelah BIOS: pola unit yang disiapkan ulang untuk dijual
+    dengan komponen seadanya.
+    dari: STO-004 + IDN-005 + IDN-001
+  - [medium] Baterai kemungkinan aftermarket, dipasang saat unit di-refresh
+    untuk dijual: siklus di-reset, tanggal produksi kosong, dan Windows baru
+    diinstal jauh setelah BIOS.
+    dari: BAT-001 + BAT-002 + IDN-001
+
+Ringkasan: 0 kritis, 1 peringatan, 5 catatan, 0 info
 ```
+
+Perhatikan yang **tidak** muncul: `FIR-001` (BIOS terkunci) tidak ada di daftar
+karena pembacaannya butuh admin, dan modul storage menyebut terus terang bahwa
+kondisi drive belum diperiksa. Laporan yang tidak bisa mengatakan "saya tidak
+memeriksa ini" adalah laporan yang menyesatkan.
 
 Tiga prinsip yang membedakan:
 

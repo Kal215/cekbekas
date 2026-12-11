@@ -147,8 +147,24 @@ impl Report {
         machine: Machine,
         modules: Vec<ModuleSection>,
     ) -> Self {
-        let all: Vec<Finding> = modules.iter().flat_map(|m| m.findings.clone()).collect();
+        let mut all: Vec<Finding> = modules.iter().flat_map(|m| m.findings.clone()).collect();
+        // `escalate_if` diisi oleh 13 aturan dan didokumentasikan sebagai
+        // "finding lain yang menaikkan keyakinan", tapi selama ini tidak dibaca
+        // siapa pun. Dipanggil di sini — satu tempat, sebelum korelasi — supaya
+        // keyakinan yang tercetak di laporan adalah hasil aturan agregasi yang
+        // benar-benar dijalankan.
+        cekbekas_core::correlate::apply_escalations(&mut all);
         let conclusions = cekbekas_core::correlate::evaluate(&all);
+        // Temuan yang keyakinannya naik dikembalikan ke modulnya, supaya laporan
+        // mencetak angka yang sudah diperbarui, bukan salinan lama.
+        let mut it = all.into_iter();
+        let modules: Vec<ModuleSection> = modules
+            .into_iter()
+            .map(|mut m| {
+                m.findings = it.by_ref().take(m.findings.len()).collect();
+                m
+            })
+            .collect();
         let mut r = Self {
             generated_at: generated_at.into(),
             machine,

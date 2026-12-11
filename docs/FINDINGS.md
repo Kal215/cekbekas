@@ -317,14 +317,53 @@ Ini bagian yang tidak ada di tool mana pun, dan justru ini inti produknya.
 | Pola | Kesimpulan | Keyakinan |
 |---|---|---|
 | `BAT-001` + `BAT-002` + `IDN-001` | Baterai aftermarket dipasang saat unit di-refresh untuk dijual | High |
-| `STO-004` + `STO-002` + `IDN-001` | Drive diganti, jam pakai diwarisi/dipalsukan | High |
-| `FIR-001` + `FIR-002` | Unit bekas korporat/refurb, BIOS dikunci lalu direset | High |
-| `KEY-001` + `KEY-003` | Kerusakan matriks fisik, bukan software | High |
+| `STO-004` + `IDN-005` + `IDN-001` | Drive bukan konfigurasi pabrik + slot RAM kosong + OS di-refresh | High |
+| `BAT-001` + `IDN-001` | Pola 'unit di-refresh penjual' | Medium |
+| `FIR-002` + `IDN-001` | Secure Boot mati pada unit yang OS-nya baru diinstal ulang | Medium |
+| `KEY-001` + `KEY-004` | Dua gejala keyboard berbeda = kerusakan matriks fisik | Medium |
 | `IDN-002` + `FIR-005` + `IDN-004` | Board sudah diganti (bukan board asli unit) | Medium–High |
 | `BAT-003` + `BAT-006` | Baterai aus nyata, bukan cuma angka | High |
 
 Aturan agregasi: `overall_confidence = max(individual) + 1 tingkat` bila ≥ 2 finding
 dari **sumber berbeda** sepakat. Tidak pernah lebih dari `High`.
+
+### Tiga pola yang dihapus, dan kenapa
+
+Versi pertama tabel ini memuat `STO-004`+`STO-002`+`IDN-001`, `FIR-001`+`FIR-002`,
+dan `KEY-001`+`KEY-003`. Ketiganya **mustahil cocok**:
+
+| Pola lama | Kenapa mustahil |
+|---|---|
+| `STO-004` + `STO-002` | `STO-002` membaca `Power_On_Hours` dari SMART — butuh admin, dan `run` tidak pernah jalan sebagai admin |
+| `FIR-001` + `FIR-002` | `FIR-001` membaca NVRAM lewat `GetFirmwareEnvironmentVariableW` — ditolak `err 1314` tanpa elevasi |
+| `KEY-001` + `KEY-003` | `KEY-003` (ghosting) **belum pernah ditulis** |
+
+Pola yang menyebut aturan yang tidak ada bukan cuma tidak berguna — ia membuat
+dokumentasi menjanjikan kesimpulan yang tidak akan pernah muncul di laporan.
+Penggantinya dipilih dari aturan yang benar-benar bisa dihasilkan **tanpa admin**,
+supaya pola itu menyala di pemeriksaan biasa (`cekbekas run`), bukan hanya di
+pemeriksaan berhak admin yang belum ada.
+
+Dijaga oleh test `every_pattern_id_is_producible` di `correlate.rs`: setiap ID di
+setiap pola wajib ada di `correlate::PRODUCIBLE`. Menambah pola dengan ID yang
+belum diimplementasikan akan gagal di test, bukan diam-diam jadi kode mati.
+
+### `escalate_if` sempat jadi field mati
+
+`Finding` punya field `escalate_if` ("finding lain yang menaikkan keyakinan") yang
+diisi **13 aturan**. Sampai commit ini, tidak ada satu pun kode yang membacanya:
+kenaikan keyakinan yang dijanjikan dokumentasi tidak pernah terjadi.
+
+Sekarang `correlate::apply_escalations` memanggilnya dari `Report::new`. Saat
+dinyalakan, langsung muncul bug kedua yang selama ini tersembunyi: `BAT-001` dan
+`BAT-002` saling menyebut di `escalate_if` padahal keduanya membaca sumber yang
+sama (`powercfg-xml`), sehingga `BAT-002` naik dari `low` ke `medium` tanpa satu
+pun bukti tambahan. Dua temuan yang membaca sensor yang sama bukan dua bukti.
+
+Perbaikannya: pemicu harus menyumbang **minimal satu sumber yang belum ada** di
+finding yang dinaikkan. Dijaga dua test —
+`same_source_findings_cannot_escalate_each_other` (tidak boleh naik) dan
+`different_source_trigger_still_escalates` (harus naik).
 
 ---
 

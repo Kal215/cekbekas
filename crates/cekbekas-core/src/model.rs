@@ -364,6 +364,36 @@ impl Finding {
     pub fn escalate_if(&self) -> &[&'static str] {
         &self.escalate_if
     }
+
+    /// Naikkan keyakinan satu tingkat karena finding lain yang sepakat.
+    ///
+    /// # Kenapa ini method, bukan field yang diabaikan
+    ///
+    /// Versi pertama proyek mengisi `escalate_if` di 13 aturan dan
+    /// mendokumentasikannya sebagai "finding lain yang menaikkan keyakinan",
+    /// tetapi tidak ada kode yang membacanya. Field yang diisi tapi tidak pernah
+    /// dipakai adalah janji kosong: dokumentasi menyebut fitur yang tidak ada,
+    /// dan tidak ada test yang bisa menangkapnya karena tidak ada yang gagal.
+    ///
+    /// Sekarang `correlate::apply_escalations` memanggil ini untuk tiap finding
+    /// yang syaratnya terpenuhi.
+    ///
+    /// # Invarian
+    ///
+    /// `High` hanya diberikan bila `evidence` gabungan memang cukup
+    /// (`Confidence::justified_by`). Keyakinan tidak pernah **turun** di sini —
+    /// fungsi ini hanya dipanggil saat pola cocok.
+    pub fn escalate_confidence(&mut self, evidence: &[Evidence]) -> bool {
+        if self.confidence == Confidence::High {
+            return false;
+        }
+        let bumped = self.confidence.bump();
+        if !bumped.justified_by(evidence) {
+            return false;
+        }
+        self.confidence = bumped;
+        true
+    }
 }
 
 /// Builder untuk [`Finding`]. Tidak bisa `.build()` kalau invarian dilanggar.

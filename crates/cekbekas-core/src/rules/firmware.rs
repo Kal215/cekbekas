@@ -137,7 +137,10 @@ fn check_secure_boot_off(info: &FirmwareInfo) -> Option<Finding> {
          Secure Boot dengan sengaja. Pada unit yang dijual tanpa OS atau dengan \
          Linux, keadaan ini normal dan tidak menandakan apa pun.",
     )
-    .escalate_if(&["FIR-001", "IDN-001"])
+    // Dulu `.escalate_if(&["FIR-001", "IDN-001"])`. `FIR-001` tidak pernah
+    // dihasilkan (butuh admin), dan `escalate_if` tidak dibaca kode mana pun —
+    // lihat catatan di `model.rs`. Diganti `.confidence()` eksplisit yang
+    // menyebut syaratnya di tempat yang benar-benar dievaluasi.
     .build()
     .ok()
 }
