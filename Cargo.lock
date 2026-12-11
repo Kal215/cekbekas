@@ -4,11 +4,11 @@ version = 3
 
 [[package]]
 name = "cekbekas-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cekbekas-core",
 ]
 
 [[package]]
 name = "cekbekas-core"
-version = "0.3.0"
+version = "0.4.0"
