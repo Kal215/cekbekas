@@ -41,7 +41,7 @@ cekbekas/
 │   │       └── smbios.rs
 │   ├── cekbekas-cli/           # binary `cekbekas`
 │   └── cekbekas-report/        # JSON + HTML/PDF + hash chain
-├── fixtures/                   # data nyata dari mesin referensi
+├── fixtures/                   # data mesin referensi + satu fixture sintetis
 ├── docs/
 │   ├── FINDINGS.md             # spesifikasi (B)
 │   ├── PLAN.md                 # dokumen ini

@@ -174,6 +174,18 @@ pub enum ModuleStatus {
     NeedsAdmin { reason: String },
     /// Tidak tersedia di mesin ini (tidak ada baterai, bukan laptop, dst).
     Unavailable { reason: String },
+    /// Butuh sesi interaktif atau tindakan manusia, **bukan** privilege.
+    ///
+    /// # Kenapa ini varian terpisah dari [`ModuleStatus::NeedsAdmin`]
+    ///
+    /// Modul `input` sempat dilaporkan sebagai `needs-admin` padahal uji keyboard
+    /// tidak butuh administrator sama sekali — ia butuh manusia yang menekan
+    /// tombol selama beberapa detik, karena rekaman Raw Input hanya bermakna
+    /// kalau ada ketikan nyata. Menyebutnya `needs-admin` membuat pembaca
+    /// menyimpulkan "jalankan sebagai admin" dan tetap tidak mendapat apa pun.
+    /// Status yang salah lebih buruk daripada tidak ada status: ia mengarahkan
+    /// orang ke tindakan yang tidak akan menyelesaikan masalah.
+    NeedsSession { reason: String },
 }
 
 impl ModuleStatus {
@@ -189,6 +201,7 @@ impl ModuleStatus {
             Self::Partial { .. } => "partial",
             Self::NeedsAdmin { .. } => "needs-admin",
             Self::Unavailable { .. } => "unavailable",
+            Self::NeedsSession { .. } => "needs-session",
         }
     }
 }
@@ -537,6 +550,22 @@ impl ModuleReport {
         Self {
             module,
             status: ModuleStatus::NeedsAdmin {
+                reason: reason.into(),
+            },
+            findings: Vec::new(),
+        }
+    }
+
+    /// Modul yang butuh sesi interaktif atau tindakan manusia, bukan privilege.
+    ///
+    /// Dipisahkan dari [`Self::needs_admin`] supaya laporan tidak menyuruh orang
+    /// menjalankan sebagai admin untuk masalah yang tidak ada hubungannya dengan
+    /// admin — lihat [`ModuleStatus::NeedsSession`].
+    #[must_use]
+    pub fn needs_session(module: ModuleId, reason: impl Into<String>) -> Self {
+        Self {
+            module,
+            status: ModuleStatus::NeedsSession {
                 reason: reason.into(),
             },
             findings: Vec::new(),

@@ -97,19 +97,30 @@ Tiga prinsip yang membedakan:
 
 | File | Isi |
 |---|---|
-| [docs/FINDINGS.md](docs/FINDINGS.md) | katalog 23 anomali: klaim, bukti, cara verifikasi, risiko false positive, aturan korelasi |
+| [docs/FINDINGS.md](docs/FINDINGS.md) | katalog: 17 aturan + korelasi: klaim, bukti, cara verifikasi, risiko false positive, aturan korelasi |
 | [docs/PLAN.md](docs/PLAN.md) | blueprint implementasi: model data, fallback chain, laporan ber-hash, roadmap 10 minggu |
 | [docs/LIMITS.md](docs/LIMITS.md) | apa yang **tidak** diperiksa, dan kenapa itu justru penting |
 | [docs/WHAT-DIDNT-WORK.md](docs/WHAT-DIDNT-WORK.md) | 7 hipotesis yang salah, dengan output nyata yang membantahnya |
 
-## Fixture (data nyata, bukan karangan)
+## Fixture — mana yang nyata, mana yang sintetis
 
-- `fixtures/battery-report.xml` — output `powercfg /batteryreport /xml` dari
-  RedmiBook 15 (TIMI TM2039), serial sudah diredaksi.
+**Nyata**, dibaca langsung dari mesin referensi (RedmiBook 15, TIMI TM2039):
+
+- `fixtures/battery-report.xml` — output `powercfg /batteryreport /xml`, serial
+  sudah diredaksi.
 - `fixtures/evsa_insyde_redmibook_slices.bin` + `.json` — 5 potongan 512 byte di
   sekitar header variabel UEFI (`Setup`, `Custom`, `InitSetupVariable`) dari
   dump SPI 12 MB. **Dump penuh tidak di-commit** (12 MB, dan berisi data
   platform); potongan ini cukup untuk parser test dan CI.
+
+**Sintetis**, dan disebut sintetis di kepala file:
+
+- `fixtures/keyboard-phantom-trace.txt` — `provenance=synthetic`. Dibuat untuk
+  mereproduksi **bentuk** gejala yang dilaporkan pada keyboard internal unit ini
+  (`yyyyy`, `DDDDD`), karena rekaman jari sungguhan belum ada: keyboard internal
+  sedang dinonaktifkan di mesin ini. Test mendeteksi file ini sebagai `KEY-001`
+  — itu membuktikan **algoritmanya** jalan, bukan bahwa deteksinya pernah
+  bertemu kerusakan fisik nyata. Lihat `docs/FINDINGS.md` §5.
 
 ## Bangun dan jalankan
 

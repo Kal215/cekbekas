@@ -78,6 +78,9 @@ impl ModuleSection {
             ModuleStatus::NeedsAdmin { reason } => {
                 ("needs-admin".to_string(), Some(reason.clone()))
             }
+            ModuleStatus::NeedsSession { reason } => {
+                ("needs-session".to_string(), Some(reason.clone()))
+            }
             ModuleStatus::Unavailable { reason } => {
                 ("unavailable".to_string(), Some(reason.clone()))
             }

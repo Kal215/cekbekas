@@ -67,9 +67,11 @@ pub fn run_all(args: &[String]) -> ExitCode {
     ];
     // Modul yang sumbernya belum bisa dibaca tanpa admin tetap ditampilkan
     // supaya pembaca tahu apa yang **tidak** diperiksa, bukan mengira bersih.
-    modules.push(ModuleSection::from_report(&ModuleReport::needs_admin(
+    modules.push(ModuleSection::from_report(&ModuleReport::needs_session(
         ModuleId::Input,
-        "uji keyboard butuh sesi terpandu: `cekbekas input --record --seconds 20 --guided`",
+        "uji keyboard tidak butuh admin, tapi butuh ketikan nyata: \
+         `cekbekas input --record --seconds 20 --guided` lalu \
+         `cekbekas input --trace sesi.txt`",
     )));
 
     let mut r = Report::new(crate::now_rfc3339_pub(), machine, modules);
@@ -561,5 +563,27 @@ mem.1.locator=ChannelB
         assert_eq!(info.license_status, Some(1));
         assert_eq!(info.oem_key_present, Some(true));
         assert_eq!(info.memory_modules.len(), 1);
+    }
+    /// Modul `input` tidak boleh dilaporkan `needs-admin`.
+    ///
+    /// Bug nyata yang pernah ada: `run` mencetak `[input] needs-admin` dengan
+    /// saran "uji keyboard butuh sesi terpandu". Pembaca yang menuruti label itu
+    /// akan menjalankan perintah sebagai administrator dan tetap tidak mendapat
+    /// apa pun, karena yang dibutuhkan adalah manusia yang mengetik. Status yang
+    /// salah lebih buruk daripada tidak ada status.
+    #[test]
+    fn input_module_is_not_reported_as_needing_admin() {
+        let report = ModuleReport::needs_session(ModuleId::Input, "butuh ketikan nyata");
+        let section = ModuleSection::from_report(&report);
+        assert_eq!(section.status, "needs-session");
+        assert_ne!(
+            section.status, "needs-admin",
+            "uji keyboard tidak butuh privilege administrator"
+        );
+        let detail = section.status_detail.as_deref().unwrap_or_default();
+        assert!(
+            detail.contains("ketikan"),
+            "detail harus menjelaskan apa yang dibutuhkan: {detail}"
+        );
     }
 }

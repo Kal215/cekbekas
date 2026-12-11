@@ -426,8 +426,11 @@ adanya, 2026-12-11):
 diperiksa hanya identitas drive, dan laporan mengatakannya terus terang.
 
 Perhatikan yang **tidak** muncul: `FIR-001` (BIOS terkunci) tidak bisa diperiksa
-tanpa admin, dan `[input]` ditandai `needs-admin` karena uji keyboard butuh sesi
-terpandu yang tidak dijalankan oleh `run`.
+tanpa admin, dan `[input]` ditandai `needs-session` karena uji keyboard tidak
+butuh privilege sama sekali — ia butuh manusia yang mengetik selama beberapa
+detik. Dulu `run` melaporkannya sebagai `needs-admin`, dan itu menyesatkan:
+pembaca yang menuruti label itu akan menjalankannya sebagai administrator lalu
+tetap tidak mendapat apa pun. Sekarang statusnya punya alasan sendiri.
 Contoh "hasil yang diharapkan" yang dulu ada di bagian ini menyebut `FIR-001` dan
 `KEY-001` sebagai temuan kritis — itu **salah** dan sudah diganti dengan keluaran
 nyata di atas. Dokumen yang menjanjikan temuan yang belum bisa dihasilkan tool
