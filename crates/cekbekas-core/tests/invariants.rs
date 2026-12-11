@@ -190,3 +190,77 @@ fn legitimate_auto_repeat_on_held_key_is_not_flagged() {
             .collect::<Vec<_>>()
     );
 }
+
+/// `STO-004` hanya boleh menyala kalau **ada** tabel pembanding yang bisa
+/// dirujuk. Aturan yang menuduh tanpa sumber yang bisa diperiksa pembaca adalah
+/// aturan yang tidak boleh ikut rilis.
+#[test]
+fn sto_004_only_fires_with_a_citable_factory_source() {
+    use cekbekas_core::rules::storage::{evaluate, profile_for, StorageContext};
+    use cekbekas_core::sources::disk::{Bus, DiskInfo};
+
+    // Setiap seri di tabel wajib punya URL sumber dan tanggal kurasi.
+    for profile in cekbekas_core::rules::storage::FACTORY_TABLE {
+        assert!(
+            profile.source_url.starts_with("http"),
+            "profil seri {:?} tidak menyebut sumber yang bisa dibuka pembaca",
+            profile.series_patterns
+        );
+        assert_eq!(
+            profile.curated_on.len(),
+            10,
+            "tanggal kurasi harus YYYY-MM-DD, dapat {:?}",
+            profile.curated_on
+        );
+        assert!(
+            !profile.config.capacities_gb.is_empty(),
+            "profil tanpa kapasitas pembanding tidak bisa menuduh apa pun"
+        );
+    }
+
+    let disk = DiskInfo {
+        model: "SanDisk SD9SN8W128G1102".to_string(),
+        size_bytes: 128_034_708_480,
+        bus: Some(Bus::Sata),
+        ..DiskInfo::default()
+    };
+    let findings = evaluate(&StorageContext {
+        series: "TM2039".to_string(),
+        disks: vec![disk.clone()],
+    });
+    assert_eq!(findings.len(), 1);
+
+    // Bukti wajib memuat sumber kurasi, supaya pembaca laporan bisa memeriksa
+    // tabel yang dipakai — bukan mempercayai aplikasi.
+    let fields: Vec<&str> = findings[0].evidence().iter().map(|e| e.field).collect();
+    assert!(fields.contains(&"source"), "bukti tanpa sumber: {fields:?}");
+
+    // Seri yang tidak ada di tabel tidak pernah menghasilkan temuan.
+    let unknown = evaluate(&StorageContext {
+        series: "ThinkPad X1".to_string(),
+        disks: vec![disk],
+    });
+    assert_eq!(unknown.len(), 0, "tanpa tabel pembanding, harus diam");
+    assert!(profile_for("ThinkPad X1").is_none());
+}
+
+/// Drive USB bukan bagian dari konfigurasi pabrik laptop. Kalau aturan ini
+/// salah, laporan akan menuduh unit tentang flashdisk yang ditancapkan
+/// pemeriksa sendiri.
+#[test]
+fn sto_004_ignores_external_usb_drives() {
+    use cekbekas_core::rules::storage::{evaluate, StorageContext};
+    use cekbekas_core::sources::disk::{Bus, DiskInfo};
+
+    let usb = DiskInfo {
+        model: "SanDisk Cruzer Blade".to_string(),
+        size_bytes: 32_000_000_000,
+        bus: Some(Bus::Usb),
+        ..DiskInfo::default()
+    };
+    let findings = evaluate(&StorageContext {
+        series: "TM2039".to_string(),
+        disks: vec![usb],
+    });
+    assert_eq!(findings.len(), 0);
+}

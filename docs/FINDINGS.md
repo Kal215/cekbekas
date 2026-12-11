@@ -138,16 +138,42 @@ fallback `smartctl.exe` (bundled), fallback `Get-StorageReliabilityCounter` (but
 - **Verifikasi manual:** `smartctl -A` → attr 241 (SATA) atau `Data Units Written` (NVMe).
 - **Risiko positif palsu:** perangkat yang benar-benar idle (server standby).
 
-### STO-004 — Drive bukan konfigurasi pabrik
-- **Klaim:** "SSD di unit ini bukan model yang biasa dipasang pabrik untuk seri ini — kemungkinan sudah diganti."
-- **Bukti:** `Win32_DiskDrive.Model` + `Size` vs tabel konfigurasi per model (kurasi manual).
-- **Verifikasi manual:** cek service manual / spesifikasi resmi seri tersebut; lihat label fisik drive.
-- **Risiko positif palsu:** varian regional dan opsi konfigurasi pabrik berbeda-beda.
+### STO-004 — Kapasitas drive di luar konfigurasi pabrik
+- **Status:** ✅ jalan tanpa admin (identitas drive, bukan SMART)
+- **Klaim:** "Drive terpasang 128 GB, sementara seri ini dijual pabrik dengan 256 atau 512 GB."
+- **Bukti:** `Win32_DiskDrive.Model`/`Size` → kapasitas GB desimal, dibandingkan dengan
+  tabel konfigurasi pabrik yang dikurasi manual per seri (`rules/storage.rs`,
+  `FACTORY_TABLE`). Setiap entri tabel mencantumkan **URL sumber** dan **tanggal kurasi**,
+  dan keduanya ikut tercetak di blok bukti supaya pembaca bisa memeriksa ulang.
+- **Verifikasi manual:** buka halaman spesifikasi resmi seri tersebut, cari bagian
+  Storage; lalu buka penutup bawah laptop dan baca label fisik drive. Struk/kotak asli
+  adalah bukti terkuat bila masih ada.
+- **Risiko positif palsu:** varian regional sering tidak terdokumentasi di halaman resmi;
+  pemilik sebelumnya bisa mengganti drive sendiri, dan itu penggantian yang sah. Karena
+  itu temuan ini berstatus `Notice`, bukan `Warn`, dan tidak pernah menjadi dasar
+  menuduh curang.
+- **Kenapa kapasitas, bukan merek:** pabrik memakai beberapa pemasok (SanDisk, Samsung,
+  Lite-On, WD) untuk seri yang sama, jadi "merek X bukan merek pabrik" tidak bisa
+  dipertahankan. Kapasitas **dan** bus ditetapkan di halaman spesifikasi, sehingga
+  keduanya bisa diverifikasi pihak ketiga. Klaim yang lebih lemah tapi jujur lebih
+  berharga daripada klaim kuat yang tidak bisa dibuktikan.
+- **Kenapa `Notice`, bukan `Warn`:** drive 128 GB di unit yang dijual dengan 256 GB
+  adalah pola refresh penjual, tetapi juga bisa berarti pemilik lama sengaja memilih
+  drive lebih kecil. Keyakinan `Medium` hanya diberikan saat kapasitas **lebih kecil**
+  dari konfigurasi terkecil; kapasitas besar yang tak terdokumentasi (mis. upgrade 1 TB)
+  mendapat `Low`, karena itu justru ciri upgrade yang sah.
 
 ### STO-005 — Drive kelas rendah dipasang di unit yang dijual sebagai premium
-- **Klaim:** "SSD tanpa DRAM / kelas entry-level, sementara unit diiklankan sebagai versi tinggi."
-- **Bukti:** model drive → lookup tabel kelas (kurasi).
-- **Risiko positif palsu:** OEM memang sering memasang drive murah di seri menengah.
+- **Status:** ⛔ sengaja **belum** diimplementasikan
+- **Alasan:** klaim ini butuh data `DRAM`/`MAP` per model yang tidak tersedia dari WMI
+  dan tidak bisa diverifikasi pihak ketiga dari unit yang diperiksa. Yang bisa dikatakan
+  jujur tentang `SanDisk X600` di unit ini adalah bahwa ia memakai `nCache 2.0` (SLC
+  cache) dan bukan `DRAM` — tapi itu fakta dari datasheet pabrik, bukan hasil pengukuran.
+  Menjadikannya temuan berarti mengklaim lebih dari yang diperiksa.
+- **Yang dibutuhkan agar bisa jujur:** tabel kelas drive per model dengan sumber
+  datasheet, plus cara membaca model drive dengan andal. Sampai keduanya ada, aturan ini
+  tidak ditulis — tabel yang dikarang dari ingatan menghasilkan tuduhan yang terdengar
+  meyakinkan, dan itu lebih berbahaya daripada tidak ada tabel.
 
 ---
 
@@ -346,15 +372,23 @@ Hasil **nyata** dari `cekbekas run --age-years 5.5` pada mesin ini (ditempel apa
 adanya, 2026-12-11):
 
 ```
-[WARN] BAT-001 (medium)  1 siklus vs umur 5.5 thn (wajar ~1375); kapasitas turun 3.30%
-[NOTE] BAT-002 (low)     tanggal produksi baterai kosong walau produsen terisi
-[NOTE] IDN-001 (medium)  Windows diinstal ulang 63 bulan setelah BIOS dirilis
-[NOTE] IDN-005 (high)    hanya 1 dari 2 slot RAM terisi (8 GiB, single-channel)
-Ringkasan: 0 kritis, 1 peringatan, 4 catatan, 0 info
+[battery]  ok
+  [WARN] BAT-001 (medium)  1 siklus vs umur 5.5 thn (wajar ~1375); kapasitas turun 3.01%
+  [NOTE] BAT-002 (low)     tanggal produksi baterai kosong walau produsen terisi
+[identity] ok
+  [NOTE] IDN-001 (medium)  Windows diinstal ulang 63 bulan setelah BIOS dirilis
+  [NOTE] IDN-005 (high)    hanya 1 dari 2 slot RAM terisi (8 GiB, single-channel)
+[storage]  partial
+  drive: SanDisk SD9SN8W128G1102 128 GB SATA
+  [NOTE] STO-004 (medium)  kapasitas 128 GB di luar konfigurasi pabrik (256 atau 512 GB)
 ```
 
+`[storage] partial` — bukan `ok` — karena SMART tidak terbaca tanpa admin. Yang
+diperiksa hanya identitas drive, dan laporan mengatakannya terus terang.
+
 Perhatikan yang **tidak** muncul: `FIR-001` (BIOS terkunci) tidak bisa diperiksa
-tanpa admin, dan `[storage]`/`[input]` ditandai `needs-admin` / tidak diminta.
+tanpa admin, dan `[input]` ditandai `needs-admin` karena uji keyboard butuh sesi
+terpandu yang tidak dijalankan oleh `run`.
 Contoh "hasil yang diharapkan" yang dulu ada di bagian ini menyebut `FIR-001` dan
 `KEY-001` sebagai temuan kritis — itu **salah** dan sudah diganti dengan keluaran
 nyata di atas. Dokumen yang menjanjikan temuan yang belum bisa dihasilkan tool
@@ -396,20 +430,21 @@ Per 2026-12-11, yang **sudah jalan dan teruji di mesin nyata**:
 | `run --fail-on` | ✅ jalan | exit 1 bila ada temuan ≥ ambang |
 | `input --record/--trace` | ✅ jalan | rekaman teks TSV, bisa dianalisis ulang |
 | `input --save` | ✅ jalan | hasil rekaman bisa dikirim/di-commit sebagai bukti |
+| `STO-004` kapasitas drive | ✅ jalan | tanpa admin; tabel pabrik dikurasi + URL sumber tercetak |
 
 Belum:
 
 | Finding | Penghalang |
 |---|---|
 | `STO-001..003` | SMART butuh admin (IOCTL); `smartctl` tidak ada |
-| `STO-004..005` | butuh tabel kurasi per model |
+| `STO-005` | butuh tabel kelas drive + sumber datasheet per model |
 | `FIR-001` | baca NVRAM lewat `GetFirmwareEnvironmentVariableW` ditolak tanpa elevasi (err 1314) |
 | `FIR-003..004` | butuh tabel tanggal rilis BIOS per model |
 | `IDN-003` | butuh input manusia (foto stiker) — jangan menebak |
 | `KEY-002..003` | butuh logika distribusi (KEY-002) dan sesi kombinasi (KEY-003) |
 
-Urutan kalau dilanjutkan: `STO-004/005` (kerja data) → `FIR-003/004` (kerja data)
-→ `STO-001..003` (butuh admin). `KEY-002/003` sengaja ditaruh belakang: keduanya
+Urutan kalau dilanjutkan: `FIR-003/004` (kerja data) → `STO-001..003` (butuh admin)
+→ `STO-005` (butuh tabel kelas drive). `KEY-002/003` sengaja ditaruh belakang: keduanya
 paling rawan salah tuduh dan nilainya lebih kecil dibanding dua temuan pertama.
 
 Yang **tidak** dikerjakan: display, thermal, stress test. Bukan karena tidak

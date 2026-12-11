@@ -16,7 +16,9 @@ use cekbekas_core::model::{ModuleId, ModuleReport, ModuleStatus};
 use cekbekas_core::rules::battery::{self, BatteryContext};
 use cekbekas_core::rules::firmware::{self, FirmwareInfo, SecureBoot};
 use cekbekas_core::rules::identity::{self, Date, IdentityContext, IdentityInfo, MemoryModule};
+use cekbekas_core::rules::storage::{self, StorageContext};
 use cekbekas_core::sources::battery_report;
+use cekbekas_core::sources::disk;
 use std::collections::HashMap;
 use std::process::{Command, ExitCode};
 
@@ -61,13 +63,10 @@ pub fn run_all(args: &[String]) -> ExitCode {
         battery_probe(age_years),
         identity_probe(&probe, &machine),
         firmware_probe(&probe),
+        storage_probe(&probe),
     ];
     // Modul yang sumbernya belum bisa dibaca tanpa admin tetap ditampilkan
     // supaya pembaca tahu apa yang **tidak** diperiksa, bukan mengira bersih.
-    modules.push(ModuleSection::from_report(&ModuleReport::needs_admin(
-        ModuleId::Storage,
-        "SMART butuh hak admin (IOCTL ke \\\\.\\PhysicalDrive0)",
-    )));
     modules.push(ModuleSection::from_report(&ModuleReport::needs_admin(
         ModuleId::Input,
         "uji keyboard butuh sesi terpandu: `cekbekas input --record --seconds 20 --guided`",
@@ -292,6 +291,22 @@ P 'license_status' $lic.LicenseStatus
 # Confirm-SecureBootUEFI menolak ("Unable to set proper privileges").
 $sb = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State'
 P 'secure_boot' $sb.UEFISecureBootEnabled
+
+# Identitas drive TIDAK butuh admin (berbeda dari SMART). InterfaceType hampir
+# selalu 'IDE' bahkan untuk NVMe, jadi bus sebenarnya diambil dari
+# MSFT_PhysicalDisk.BusType (11=SATA, 17=NVMe) dan dicocokkan lewat nomor drive.
+$phys = @(Get-CimInstance -Namespace root/Microsoft/Windows/Storage -ClassName MSFT_PhysicalDisk)
+$drives = @(Get-CimInstance Win32_DiskDrive)
+for ($i = 0; $i -lt $drives.Count; $i++) {
+  $d = $drives[$i]
+  $p = $phys | Where-Object { "$($_.DeviceId)" -eq "$($d.Index)" } | Select-Object -First 1
+  P "disk.$i.model" $d.Model
+  P "disk.$i.size_bytes" $d.Size
+  P "disk.$i.firmware" $d.FirmwareRevision
+  P "disk.$i.pnp" $d.PNPDeviceID
+  if ($p) { P "disk.$i.bus_type" $p.BusType }
+  P "disk.$i.interface" $d.InterfaceType
+}
 "#
 }
 
@@ -398,6 +413,58 @@ fn firmware_probe(probe: &MachineProbe) -> ModuleSection {
         }
     };
     ModuleSection::from_report(&ModuleReport::new(ModuleId::Firmware, status, findings))
+}
+
+/// Modul storage: yang bisa diperiksa tanpa admin, dan yang tidak.
+///
+/// Status sengaja `Partial`, bukan `Ok`. Identitas drive terbaca penuh, tapi
+/// SMART — satu-satunya sumber yang bisa mengatakan sesuatu tentang *kondisi*
+/// drive — butuh elevasi. Melaporkan `Ok` akan membuat pembaca menyimpulkan
+/// drive sudah diperiksa kesehatannya, padahal yang diperiksa hanya namanya.
+fn storage_probe(probe: &MachineProbe) -> ModuleSection {
+    let disks = disk::disks_from_probe(&probe.values);
+    let series = probe.string("product_name") + " " + &probe.string("model");
+
+    let findings = storage::evaluate(&StorageContext {
+        series: series.trim().to_string(),
+        disks: disks.clone(),
+    });
+
+    if disks.is_empty() {
+        return ModuleSection::from_report(&ModuleReport::new(
+            ModuleId::Storage,
+            ModuleStatus::Unavailable {
+                reason: "identitas drive tidak terbaca dari WMI".to_string(),
+            },
+            Vec::new(),
+        ));
+    }
+
+    let scope = disks
+        .iter()
+        .map(|d| {
+            format!(
+                "{} {} GB {}",
+                d.model,
+                d.size_gb(),
+                d.bus.map_or("bus tidak terbaca", disk::Bus::label)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+
+    ModuleSection::from_report(&ModuleReport::new(
+        ModuleId::Storage,
+        ModuleStatus::Partial {
+            missing: vec![
+                "kondisi drive (SMART: jam pakai, write total, sektor rusak) butuh hak \
+                 admin; yang diperiksa di sini hanya identitasnya"
+                    .to_string(),
+            ],
+        },
+        findings,
+    ))
+    .with_scope("drive", scope)
 }
 
 #[cfg(test)]

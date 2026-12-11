@@ -3,11 +3,12 @@
 **Alat periksa laptop bekas: bukan "skor kesehatan", tapi daftar inkonsistensi
 yang bisa kamu buktikan sendiri ke penjual.**
 
-> Status: **v0.2 belum rilis — modul baterai, identitas, firmware, dan keyboard
-> sudah jalan di mesin nyata.** Bisa dibangun dan dijalankan hari ini (`cargo test`
-> → 139 test hijau, `clippy` nol warning). Modul storage masih di roadmap karena
-> SMART butuh hak admin. Jangan pakai untuk transaksi uang sampai bagian
-> "Rencana rilis" di bawah terisi semua.
+> Status: **v0.3 belum rilis — modul baterai, identitas, firmware, keyboard, dan
+> identitas storage sudah jalan di mesin nyata.** Bisa dibangun dan dijalankan hari
+> ini (`cargo test` → 153 test hijau, `clippy` nol warning). Kondisi drive (SMART)
+> masih di roadmap karena butuh hak admin — yang sudah jalan adalah pemeriksaan
+> **kapasitas drive vs konfigurasi pabrik**. Jangan pakai untuk transaksi uang
+> sampai bagian "Rencana rilis" di bawah terisi semua.
 
 ---
 
@@ -105,7 +106,8 @@ Contoh keluaran nyata ada di `docs/FINDINGS.md` §5 (studi kasus RedmiBook).
 
 - v0.1: baterai + identitas + firmware + laporan ber-digest + `verify` ← **sudah jalan**
 - v0.2: keyboard phantom-repeat (KEY-001, KEY-004) ← **sudah jalan**
-- v0.3: storage SMART (butuh hak admin)
+- v0.3: identitas storage — kapasitas drive vs tabel pabrik (STO-004) ← **sudah jalan**
+- v0.4: kondisi storage — SMART: jam pakai, write total, sektor rusak (butuh hak admin)
 
 ### Modul yang sudah menghasilkan temuan
 
@@ -114,7 +116,8 @@ Contoh keluaran nyata ada di `docs/FINDINGS.md` §5 (studi kasus RedmiBook).
 | `battery` | BAT-001..006 (siklus vs umur, tanggal kosong, wear, FCC>design, lompatan riwayat, runtime terukur) | jalan, diuji dengan fixture nyata |
 | `identity` | IDN-001/002/004/005/006/007 (BIOS vs instal OS, serial placeholder, model/SKU/board, populasi RAM, kecepatan RAM, lisensi) | jalan, diuji dengan fixture nyata |
 | `firmware` | FIR-002 (Secure Boot, **tanpa admin**), FIR-005 (UUID tidak wajar); FIR-001 butuh admin | jalan, diuji dengan fixture nyata |
-| `storage` | STO-001..005 | belum (SMART butuh admin) |
+| `storage` | STO-004 (kapasitas drive vs konfigurasi pabrik, tabel dikurasi + URL sumber) | jalan, tanpa admin |
+| `storage` | STO-001..003, STO-005 | belum (SMART butuh admin; STO-005 butuh tabel kelas drive) |
 | `input` | KEY-001 (phantom repeat), KEY-004 (tombol mati, hanya sesi `--guided`) | jalan; KEY-002/003 belum |
 
 ## Cara kerja laporan ber-digest

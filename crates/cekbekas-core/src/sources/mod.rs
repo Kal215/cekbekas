@@ -2,5 +2,6 @@
 //! disebut (mis. `read_file`), supaya bisa diuji dengan fixture.
 
 pub mod battery_report;
+pub mod disk;
 pub mod evsa;
 pub mod input_trace;
