@@ -14,12 +14,14 @@
 use crate::report::{Machine, ModuleSection, Report};
 use cekbekas_core::model::{ModuleId, ModuleReport, ModuleStatus};
 use cekbekas_core::rules::battery::{self, BatteryContext};
+use cekbekas_core::rules::cpu;
 use cekbekas_core::rules::display;
 use cekbekas_core::rules::firmware::{self, FirmwareInfo, SecureBoot};
 use cekbekas_core::rules::identity::{self, Date, IdentityContext, IdentityInfo, MemoryModule};
 use cekbekas_core::rules::stability;
 use cekbekas_core::rules::storage::{self, StorageContext};
 use cekbekas_core::sources::battery_report;
+use cekbekas_core::sources::cpu as cpu_source;
 use cekbekas_core::sources::disk;
 use cekbekas_core::sources::edid;
 use cekbekas_core::sources::eventlog;
@@ -84,6 +86,7 @@ pub fn run_all(args: &[String]) -> ExitCode {
         storage_probe(&probe),
         stability_probe(&probe, &machine),
         display_probe(&probe, &machine),
+        cpu_probe(&probe),
     ];
     // Modul yang sumbernya belum bisa dibaca tanpa admin tetap ditampilkan
     // supaya pembaca tahu apa yang **tidak** diperiksa, bukan mengira bersih.
@@ -302,7 +305,8 @@ P 'chassis_serial' $enc.SerialNumber
 P 'os_caption' $os.Caption
 P 'os_build' $os.Version
 if ($os.InstallDate) { P 'os_install_date' (([datetime]$os.InstallDate).ToString('yyyy-MM-dd')) }
-P 'cpu_max_clock' $cpu.MaxClockSpeed
+P 'cpu_max_clock' $cpu.MaxClockSpeed; P 'cpu.name' $cpu.Name
+P 'cpu.cores' $cpu.NumberOfCores; P 'cpu.threads' $cpu.NumberOfLogicalProcessors
 P 'memory_slots' $arr.MemoryDevices
 
 for ($i = 0; $i -lt $mem.Count; $i++) {
@@ -485,6 +489,35 @@ fn firmware_probe(probe: &MachineProbe) -> ModuleSection {
         }
     };
     ModuleSection::from_report(&ModuleReport::new(ModuleId::Firmware, status, findings))
+}
+
+/// Modul CPU: cocokkan nama prosesor dengan konfigurasi pabrik seri.
+fn cpu_probe(probe: &MachineProbe) -> ModuleSection {
+    let info = cpu_source::from_probe(&probe.values);
+    if !info.has_name() {
+        return ModuleSection::from_report(&ModuleReport::new(
+            ModuleId::Cpu,
+            ModuleStatus::Unavailable {
+                reason: "nama prosesor tidak terbaca dari WMI".to_string(),
+            },
+            Vec::new(),
+        ));
+    }
+
+    let series = probe.string("product_name") + " " + &probe.string("model");
+    let findings = cpu::evaluate(&info, series.trim());
+
+    let scope = match (info.cores, info.threads) {
+        (Some(c), Some(t)) => format!("{} ({c} core, {t} thread)", info.name.trim()),
+        _ => info.name.trim().to_string(),
+    };
+
+    ModuleSection::from_report(&ModuleReport::new(
+        ModuleId::Cpu,
+        ModuleStatus::Ok,
+        findings,
+    ))
+    .with_scope("prosesor", scope)
 }
 
 /// Modul keandalan: riwayat crash/error dari Event Log `System`.

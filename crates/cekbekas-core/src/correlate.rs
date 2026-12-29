@@ -28,6 +28,7 @@ pub const PRODUCIBLE: &[&str] = &[
     "BAT-001", "BAT-002", "BAT-003", "BAT-004", "BAT-005", "BAT-006", "IDN-001", "IDN-002",
     "IDN-004", "IDN-005", "IDN-006", "IDN-007", "FIR-002", "FIR-005", "STO-004", "KEY-001",
     "KEY-004", "STB-001", "STB-002", "STB-003", "STB-004", "STB-005", "DSP-001", "DSP-002",
+    "CPU-001",
 ];
 
 /// Apakah `id` bisa dihasilkan oleh kode saat ini.

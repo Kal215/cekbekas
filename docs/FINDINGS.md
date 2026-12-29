@@ -476,6 +476,7 @@ Per 2026-12-11, yang **sudah jalan dan teruji di mesin nyata**:
 | `STB-001..005` keandalan sistem | ✅ jalan | Event Log `System`, tanpa admin; crash, WHEA, error disk, log dihapus, cakupan log |
 | `DSP-001` panel lebih baru dari BIOS | ✅ jalan | EDID `WmiMonitorID` + tanggal BIOS, tanpa admin |
 | `DSP-002` driver grafis belum terpasang | ✅ jalan | `Win32_VideoController.Name` |
+| `CPU-001` CPU tidak sesuai spek seri | ✅ jalan | `Win32_Processor.Name` vs tabel kurasi `CPU_TABLE` |
 
 Belum:
 
@@ -586,3 +587,25 @@ Terbaca di mesin referensi: `BOE 09EF`, tahun 2020 minggu 53, adapter
 ### Yang tetap **tidak** dikerjakan di display
 Dead pixel, backlight bleed, dan **kualitas panel** (TN dari IPS) tetap tidak
 bisa diperiksa dari data ini — butuh tes visual atau datasheet panel.
+
+---
+
+## 12. PROSESOR — `CPU-*`
+
+Sumber: `Win32_Processor.Name` — **tanpa admin**.
+Terbaca di mesin referensi: `11th Gen Intel(R) Core(TM) i3-1115G4 @ 3.00GHz` (2 core, 4 thread).
+
+### CPU-001 — Nama CPU tidak ada di konfigurasi pabrik seri ini
+- **Klaim:** "Prosesor yang terbaca \"…\" — tidak ada di daftar konfigurasi pabrik untuk seri ini (i3-1115G4 / i5-11300H)."
+- **Bukti:** `Win32_Processor.Name` vs tabel kurasi `CPU_TABLE` di `rules/cpu.rs`
+  (sumber: halaman spesifikasi resmi, URL + tanggal kurasi ikut tercetak di blok bukti).
+- **Severity:** `Notice`, keyakinan `Low`.
+- **Kenapa Low dan bukan tuduhan:** di laptop modern CPU disolder ke mainboard,
+  jadi nama yang tidak cocok lebih menunjuk ke **board yang diganti** atau seri
+  yang diklaim keliru daripada CPU yang ditukar. Varian regional kadang tidak
+  terdokumentasi di halaman resmi, dan tabel hanya berisi seri yang sudah dikurasi.
+- **Verifikasi manual:** `wmic cpu get name`, lalu buka halaman spesifikasi resmi
+  seri tersebut dan bandingkan bagian Processor; atau cek label board di penutup bawah.
+- **Catatan:** seri yang tidak ada di tabel menghasilkan **nol** temuan — menuduh
+  tanpa pembanding adalah menebak. Kecepatan, suhu, dan throttling tidak diperiksa
+  di sini (butuh stress test).

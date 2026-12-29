@@ -12,11 +12,11 @@ Terakhir dijalankan: 2026-12-29, pada Windows 11 (RedmiBook 15, TIMI TM2039).
 
 | Lapis | Perintah | Jumlah |
 |---|---|---|
-| Unit core | `cargo test -p cekbekas-core --lib` | 128 |
+| Unit core | `cargo test -p cekbekas-core --lib` | 137 |
 | Invarian model | `cargo test -p cekbekas-core --test invariants` | 11 |
 | Unit CLI | `cargo test -p cekbekas-cli --bin cekbekas` | 43 |
 | Integrasi CLI (binary sungguhan) | `cargo test -p cekbekas-cli --test cli` | 9 |
-| **Total** | `cargo test` | **191** |
+| **Total** | `cargo test` | **200** |
 
 Semua hijau. `cargo clippy --all-targets` → 0 warning, `cargo fmt --check` bersih.
 

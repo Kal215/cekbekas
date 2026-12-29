@@ -113,6 +113,7 @@ pub enum ModuleId {
     Input,
     Stability,
     Display,
+    Cpu,
 }
 
 impl ModuleId {
@@ -126,6 +127,7 @@ impl ModuleId {
             Self::Input => "input",
             Self::Stability => "stability",
             Self::Display => "display",
+            Self::Cpu => "cpu",
         }
     }
 
@@ -140,6 +142,7 @@ impl ModuleId {
             Self::Input => "KEY",
             Self::Stability => "STB",
             Self::Display => "DSP",
+            Self::Cpu => "CPU",
         }
     }
 
@@ -157,6 +160,7 @@ impl ModuleId {
             "KEY" => Some(Self::Input),
             "STB" => Some(Self::Stability),
             "DSP" => Some(Self::Display),
+            "CPU" => Some(Self::Cpu),
             _ => None,
         }
     }
