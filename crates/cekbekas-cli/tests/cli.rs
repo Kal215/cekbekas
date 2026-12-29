@@ -143,3 +143,122 @@ fn missing_report_file_is_an_error_not_a_panic() {
     );
     assert!(!err.contains("panicked"), "tidak boleh panic");
 }
+
+/// File yang bukan laporan baterai harus ditolak sebagai salah pengguna.
+///
+/// Bug nyata yang ditemukan lewat ujian CLI: `battery --report sampah.xml`
+/// mencetak laporan lengkap berstatus `[battery] unavailable` dengan pesan
+/// "no <Batteries> block in report" lalu **exit 0**. Pemakai bisa menyimpulkan
+/// "baterainya tidak bisa diperiksa" padahal yang salah adalah file yang mereka
+/// tunjuk — dan file yang salah tidak pernah bisa diperbaiki dengan menaikkan
+/// hak akses.
+#[test]
+fn garbage_battery_report_is_a_user_error() {
+    let dir = workdir();
+    let bad = dir.join("sampah.xml");
+    std::fs::write(&bad, "ini bukan xml sama sekali").unwrap();
+
+    let out = Command::new(bin())
+        .args(["battery", "--report", bad.to_str().unwrap()])
+        .output()
+        .unwrap();
+
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "file salah harus exit 2, bukan laporan exit 0"
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("bukan laporan"),
+        "pesan harus menyebut apa yang salah: {err}"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).is_empty(),
+        "tidak boleh ada laporan yang dicetak untuk file yang salah"
+    );
+}
+
+/// File yang bukan rekaman keyboard juga harus ditolak, bukan dilaporkan
+/// sebagai "0 kejadian" — dua hal yang maknanya sangat berbeda bagi pemakai.
+#[test]
+fn garbage_input_trace_is_a_user_error() {
+    let dir = workdir();
+    let bad = dir.join("bukan-rekaman.txt");
+    std::fs::write(&bad, "halo ini teks biasa\n").unwrap();
+
+    let out = Command::new(bin())
+        .args(["input", "--trace", bad.to_str().unwrap()])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("bukan rekaman"), "pesan harus jelas: {err}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).is_empty(),
+        "tidak boleh ada laporan untuk file yang salah"
+    );
+}
+
+/// Rekaman sah tapi tanpa kejadian tetap harus diterima: header ada, isinya nol.
+/// Kalau ini ikut ditolak, sistem yang benar-benar tidak mendeteksi keyboard
+/// (mis. unit tanpa keyboard) akan mendapat pesan "file salah" — salah tuduh
+/// ke arah sebaliknya.
+#[test]
+fn valid_trace_with_zero_events_is_still_a_report() {
+    let dir = workdir();
+    let f = dir.join("kosong-sah.txt");
+    std::fs::write(
+        &f,
+        "# cekbekas/input-trace/v1\n# duration_ms=20000\n# guided=0\n",
+    )
+    .unwrap();
+
+    let out = Command::new(bin())
+        .args(["input", "--trace", f.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "rekaman sah tanpa kejadian harus exit 0: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("[input]"));
+}
+
+/// `--age-years` yang tidak valid harus ditolak, bukan diabaikan.
+///
+/// Bug nyata: `--age-years abc` dianggap "tidak diberi umur", sehingga BAT-001
+/// (siklus vs umur perangkat) tidak berjalan tanpa satu pun peringatan. Pemakai
+/// yang salah ketik mendapat laporan yang tampak normal — hasilnya kurang,
+/// tapi tidak ada yang memberi tahu.
+#[test]
+fn invalid_age_years_is_rejected() {
+    let xml = fixture("battery-report.xml");
+    let xml = xml.to_str().unwrap();
+    for bad in ["abc", "", "NaN", "inf", "-1"] {
+        let out = Command::new(bin())
+            .args(["battery", "--report", xml, "--age-years", bad])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "--age-years {bad:?} harus ditolak"
+        );
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("angka tahun"),
+            "pesan harus menyebut yang diharapkan: {err}"
+        );
+    }
+    // Nilai sah tetap jalan dan BAT-001 muncul.
+    let ok = Command::new(bin())
+        .args(["battery", "--report", xml, "--age-years", "5.5"])
+        .output()
+        .unwrap();
+    assert!(ok.status.success());
+    assert!(String::from_utf8_lossy(&ok.stdout).contains("BAT-001"));
+}

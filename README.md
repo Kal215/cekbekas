@@ -7,12 +7,13 @@
 **Alat periksa laptop bekas: bukan "skor kesehatan", tapi daftar inkonsistensi
 yang bisa kamu buktikan sendiri ke penjual.**
 
-> Status: **v0.3 belum rilis — modul baterai, identitas, firmware, keyboard, dan
-> identitas storage sudah jalan di mesin nyata.** Bisa dibangun dan dijalankan hari
-> ini (`cargo test` → 162 test hijau, `clippy` nol warning). Kondisi drive (SMART)
-> masih di roadmap karena butuh hak admin — yang sudah jalan adalah pemeriksaan
-> **kapasitas drive vs konfigurasi pabrik**. Jangan pakai untuk transaksi uang
-> sampai bagian "Rencana rilis" di bawah terisi semua.
+> Status: **v0.4.0 sudah terbit** — binary Windows dan Linux bisa diunduh dari
+> [Releases](https://github.com/Kal215/cekbekas/releases). Modul baterai, identitas,
+> firmware, keyboard, dan identitas storage jalan di mesin nyata
+> (`cargo test` → 170 test hijau, `clippy` nol warning). Kondisi drive (SMART)
+> masih butuh hak admin — yang sudah jalan adalah pemeriksaan **kapasitas drive
+> vs konfigurasi pabrik**. Jangan pakai untuk transaksi uang sampai bagian
+> \"Rencana rilis\" di bawah terisi semua.
 
 ---
 
@@ -108,6 +109,7 @@ saya sudah cukup memeriksa untuk berani bilang tidak ada?".
 | [docs/PLAN.md](docs/PLAN.md) | blueprint implementasi: model data, fallback chain, laporan ber-hash, roadmap 10 minggu |
 | [docs/LIMITS.md](docs/LIMITS.md) | apa yang **tidak** diperiksa, dan kenapa itu justru penting |
 | [docs/WHAT-DIDNT-WORK.md](docs/WHAT-DIDNT-WORK.md) | 7 hipotesis yang salah, dengan output nyata yang membantahnya |
+| [docs/TESTING.md](docs/TESTING.md) | ujian yang benar-benar dijalankan: 170 test, 18 kasus CLI manual, dan 3 hal yang **tidak** lulus |
 
 ## Fixture — mana yang nyata, mana yang sintetis
 
@@ -156,7 +158,7 @@ ar     = "C:\\path\\ke\\llvm-mingw\\bin\\llvm-ar.exe"
 | Perintah | Guna |
 |---|---|
 | `cekbekas battery --report <battery.xml> [--age-years N]` | analisis `powercfg /batteryreport /xml`, hasilkan laporan ber-digest |
-| `cekbekas run [--report <battery.xml>] [--age-years N] [--show-identity] [--fail-on <sev>] [--require-complete]` | jalankan semua modul yang tersedia di mesin ini |
+| `cekbekas run [--age-years N] [--show-identity] [--fail-on <sev>] [--require-complete]` | jalankan semua modul yang tersedia di mesin ini (probe langsung, tanpa file) |
 | `cekbekas input --record [--seconds N] [--guided] [--save <trace>]` | rekam sesi keyboard lewat Raw Input, analisis pola phantom repeat |
 | `cekbekas input --trace <trace.txt>` | analisis rekaman tersimpan (bisa diulang, bisa dikirim) |
 | `cekbekas verify <laporan.txt>` | cek apakah laporan masih utuh (exit 1 kalau diubah) |
@@ -170,7 +172,8 @@ Contoh keluaran nyata ada di `docs/FINDINGS.md` §5 (studi kasus RedmiBook).
 - v0.1: baterai + identitas + firmware + laporan ber-digest + `verify` ← **sudah jalan**
 - v0.2: keyboard phantom-repeat (KEY-001, KEY-004) ← **sudah jalan**
 - v0.3: identitas storage — kapasitas drive vs tabel pabrik (STO-004) ← **sudah jalan**
-- v0.4: kondisi storage — SMART: jam pakai, write total, sektor rusak (butuh hak admin)
+- v0.4: laporan menyebut bagian yang **belum** diperiksa + `--require-complete` ← **sudah jalan**
+- v0.5: kondisi storage — SMART: jam pakai, write total, sektor rusak (butuh hak admin)
 
 ### Modul yang sudah menghasilkan temuan
 

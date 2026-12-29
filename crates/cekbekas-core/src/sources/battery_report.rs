@@ -152,6 +152,12 @@ impl BatteryReport {
 /// Gagal mem-parse laporan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParseError {
+    /// Isinya bukan laporan `powercfg` sama sekali (sampah, biner, file lain).
+    ///
+    /// Dibedakan dari [`ParseError::MissingBatteriesBlock`] karena artinya beda
+    /// bagi pemakai: `NotABatteryReport` = file yang salah, `MissingBatteriesBlock`
+    /// = file yang benar tapi mesinnya tidak punya baterai.
+    NotABatteryReport,
     /// Tidak ada blok `<Batteries>` sama sekali.
     MissingBatteriesBlock,
     /// Ada blok baterai tapi tidak ada `<Battery>` di dalamnya.
@@ -161,6 +167,10 @@ pub enum ParseError {
 impl std::fmt::Display for ParseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::NotABatteryReport => f.write_str(
+                "ini bukan laporan `powercfg /batteryreport /xml`: tidak ada \
+                 elemen <BatteryReport> atau <Batteries> di dalamnya",
+            ),
             Self::MissingBatteriesBlock => f.write_str("no <Batteries> block in report"),
             Self::NoBatteryEntries => f.write_str("<Batteries> present but empty"),
         }
@@ -169,6 +179,15 @@ impl std::fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
+/// Apakah teks ini kelihatan seperti laporan `powercfg /batteryreport /xml`.
+///
+/// Sengaja longgar (cukup salah satu penanda ada), supaya XML uji minimal yang
+/// cuma berisi `<Batteries>...</Batteries>` tetap lolos dan hanya file yang
+/// benar-benar tidak berhubungan yang ditolak.
+fn looks_like_battery_report(xml: &str) -> bool {
+    xml.contains("<BatteryReport") || xml.contains("<Batteries")
+}
+
 /// Parse laporan XML `powercfg`.
 ///
 /// # Errors
@@ -176,6 +195,9 @@ impl std::error::Error for ParseError {}
 /// `MissingBatteriesBlock` bila laporan bukan dari mesin dengan baterai,
 /// `NoBatteryEntries` bila blok ada tapi kosong.
 pub fn parse(xml: &str) -> Result<BatteryReport, ParseError> {
+    if !looks_like_battery_report(xml) {
+        return Err(ParseError::NotABatteryReport);
+    }
     let batteries_block = block_of(xml, "Batteries").ok_or(ParseError::MissingBatteriesBlock)?;
 
     let mut batteries = Vec::new();
@@ -574,5 +596,24 @@ mod tests {
             .expect("harus ada sesi yang benar-benar turun");
         assert!(d.start.as_deref().unwrap().contains('T'));
         assert!(d.end.as_deref().unwrap().contains('T'));
+    }
+    #[test]
+    fn garbage_is_not_a_battery_report() {
+        // Bukan XML sama sekali, XML tanpa penanda, dan teks biasa. Semua harus
+        // kena `NotABatteryReport`, bukan `MissingBatteriesBlock` — yang penting
+        // karena CLI memetakan yang pertama ke exit 2 dan yang kedua ke laporan.
+        for bad in ["", "ini bukan xml", "<html><body>hai</body></html>", "{}"] {
+            assert_eq!(
+                parse(bad).unwrap_err(),
+                ParseError::NotABatteryReport,
+                "input: {bad:?}"
+            );
+        }
+        // Root ada tapi tanpa blok baterai = laporan sah dari mesin tanpa
+        // baterai; ini harus tetap `MissingBatteriesBlock`.
+        assert_eq!(
+            parse("<BatteryReport></BatteryReport>").unwrap_err(),
+            ParseError::MissingBatteriesBlock
+        );
     }
 }

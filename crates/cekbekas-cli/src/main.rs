@@ -79,6 +79,27 @@ CATATAN
     );
 }
 
+/// Batas atas `--seconds`: 10 menit. Cukup untuk sesi keyboard terpanjang yang
+/// masuk akal, tapi menolak salah ketik yang membuat perintah menggantung.
+const MAX_RECORD_SECONDS: u64 = 600;
+
+/// Nilai `--age-years`: angka tahun yang masuk akal, atau `None`.
+///
+/// Nilai yang tidak bisa dibaca **ditolak**, bukan diabaikan. Sebelumnya
+/// `--age-years abc` diam-diam dianggap "tidak diberi umur", sehingga `BAT-001`
+/// (siklus vs umur) tidak berjalan padahal pemakai merasa sudah
+/// memberitahukannya — hasil yang salah tanpa ada tanda bahwa ada yang salah.
+pub(crate) fn parse_age_years(s: &str) -> Option<f64> {
+    let v: f64 = s.parse().ok()?;
+    // `NaN`/`inf` lolos dari `parse::<f64>()`, dan umur negatif membuat
+    // perkiraan siklus jadi negatif. Keduanya bukan umur perangkat.
+    if v.is_finite() && v >= 0.0 {
+        Some(v)
+    } else {
+        None
+    }
+}
+
 fn cmd_battery(args: &[String]) -> ExitCode {
     let mut path: Option<&str> = None;
     let mut age_years: Option<f64> = None;
@@ -93,7 +114,11 @@ fn cmd_battery(args: &[String]) -> ExitCode {
             }
             "--age-years" => {
                 i += 1;
-                age_years = args.get(i).and_then(|s| s.parse().ok());
+                let Some(years) = args.get(i).map(String::as_str).and_then(parse_age_years) else {
+                    eprintln!("--age-years butuh angka tahun yang valid, misal 5.5");
+                    return ExitCode::from(2);
+                };
+                age_years = Some(years);
             }
             "--fail-on" => {
                 i += 1;
@@ -142,6 +167,15 @@ fn cmd_battery(args: &[String]) -> ExitCode {
 
     let parsed = match battery_report::parse(&xml) {
         Ok(p) => p,
+        // File yang bukan laporan baterai = salah pengguna, bukan hasil
+        // pemeriksaan. Kalau ini dilaporkan sebagai `[battery] unavailable`
+        // dengan exit 0, pemakai bisa menyimpulkan "baterainya tidak bisa
+        // diperiksa" padahal yang salah adalah file yang mereka berikan.
+        Err(battery_report::ParseError::NotABatteryReport) => {
+            eprintln!("{path}: isinya bukan laporan `powercfg /batteryreport /xml`");
+            eprintln!("buat dulu: powercfg /batteryreport /xml /output batt.xml");
+            return ExitCode::from(2);
+        }
         Err(e) => {
             let rep = ModuleReport::new(
                 ModuleId::Battery,
@@ -234,6 +268,15 @@ fn parse_input_args(args: &[String]) -> Result<InputArgs<'_>, ExitCode> {
                     eprintln!("--seconds butuh angka detik");
                     return Err(ExitCode::from(2));
                 };
+                // Rekaman 0 detik tidak bisa berisi apa pun, dan tanpa penjagaan
+                // ini hasilnya "keyboard mungkin tidak terdeteksi" — menuduh
+                // perangkat untuk kesalahan argumen. Batas atas ada supaya
+                // perintah tidak bisa menggantung tanpa batas karena salah ketik
+                // (`--seconds 20000`).
+                if n == 0 || n > MAX_RECORD_SECONDS {
+                    eprintln!("--seconds harus antara 1 dan {MAX_RECORD_SECONDS}");
+                    return Err(ExitCode::from(2));
+                }
                 a.seconds = n;
             }
             // Sesi terpandu: pengguna diinstruksikan menekan SEMUA tombol. Hanya
@@ -281,6 +324,20 @@ fn acquire_trace(a: &InputArgs<'_>) -> Result<cekbekas_core::rules::input::Input
             return Err(ExitCode::from(2));
         };
         let t = input_trace::parse(&text);
+        // File yang sama sekali tidak berbentuk rekaman harus ditolak, bukan
+        // dilaporkan sebagai "0 kejadian" — bagi pemakai, "0 kejadian" berarti
+        // "keyboard tidak terdeteksi", padahal yang salah adalah file yang
+        // mereka tunjuk. Header dikenali dari penanda versi yang selalu ditulis
+        // perekam; file yang hanya berisi baris kejadian (buatan tangan, seperti
+        // di test) tetap diterima selama ada minimal satu kejadian sah.
+        if t.events.is_empty() && !text.contains("# cekbekas/input-trace/v1") {
+            eprintln!(
+                "{path}: ini bukan rekaman cekbekas (tidak ada header \
+                 `# cekbekas/input-trace/v1`, dan tidak ada baris kejadian yang sah)"
+            );
+            eprintln!("buat dulu: cekbekas input --record --seconds 20 --guided --save sesi.txt");
+            return Err(ExitCode::from(2));
+        }
         // Rekaman tersimpan membawa `guided=1` dari saat perekaman, jadi tidak
         // perlu diteruskan lewat argumen.
         eprintln!(

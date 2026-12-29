@@ -63,3 +63,23 @@ jobs:
           else
             echo "OK: perubahan terdeteksi"
           fi
+
+      # `run` mengikuti mesin tempat ia dijalankan, jadi hanya masuk akal di
+      # Windows. Yang diuji bukan angka temuannya (runner bukan laptop), tapi
+      # janjinya: laporan tetap dicetak dan bisa diverifikasi, dan gerbang
+      # `--require-complete` benar-benar menolak laporan yang ada modulnya belum
+      # terbaca — di runner, SMART memang tidak terbaca tanpa elevasi.
+      - name: Smoke test `run` pada mesin nyata
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          ./target/release/cekbekas.exe run --age-years 5.5 > run.txt
+          ./target/release/cekbekas.exe verify run.txt
+          grep -q "digest: sha256:" run.txt
+          grep -q "Yang TIDAK diperiksa" run.txt
+          # Gerbang kejujuran: ada modul yang belum terperiksa -> exit 1.
+          if ./target/release/cekbekas.exe run --require-complete > /dev/null 2>&1; then
+            echo "::error::--require-complete lolos padahal ada modul yang belum terbaca"
+            exit 1
+          fi
+          echo "OK: --require-complete menolak laporan yang belum lengkap"

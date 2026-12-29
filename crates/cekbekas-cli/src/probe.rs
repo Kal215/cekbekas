@@ -32,7 +32,15 @@ pub fn run_all(args: &[String]) -> ExitCode {
         match args[i].as_str() {
             "--age-years" => {
                 i += 1;
-                age_years = args.get(i).and_then(|s| s.parse().ok());
+                let Some(years) = args
+                    .get(i)
+                    .map(String::as_str)
+                    .and_then(crate::parse_age_years)
+                else {
+                    eprintln!("--age-years butuh angka tahun yang valid, misal 5.5");
+                    return ExitCode::from(2);
+                };
+                age_years = Some(years);
             }
             "--show-identity" => show_identity = true,
             // Gerbang kejujuran: menolak laporan yang belum memeriksa semua
