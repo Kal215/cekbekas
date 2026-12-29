@@ -3,5 +3,7 @@
 
 pub mod battery_report;
 pub mod disk;
+pub mod edid;
+pub mod eventlog;
 pub mod evsa;
 pub mod input_trace;

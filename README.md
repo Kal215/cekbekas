@@ -10,7 +10,7 @@ yang bisa kamu buktikan sendiri ke penjual.**
 > Status: **v0.4.0 sudah terbit** — binary Windows dan Linux bisa diunduh dari
 > [Releases](https://github.com/Kal215/cekbekas/releases). Modul baterai, identitas,
 > firmware, keyboard, dan identitas storage jalan di mesin nyata
-> (`cargo test` → 170 test hijau, `clippy` nol warning). Kondisi drive (SMART)
+> (`cargo test` → 191 test hijau, `clippy` nol warning). Kondisi drive (SMART)
 > masih butuh hak admin — yang sudah jalan adalah pemeriksaan **kapasitas drive
 > vs konfigurasi pabrik**. Jangan pakai untuk transaksi uang sampai bagian
 > \"Rencana rilis\" di bawah terisi semua.
@@ -109,7 +109,7 @@ saya sudah cukup memeriksa untuk berani bilang tidak ada?".
 | [docs/PLAN.md](docs/PLAN.md) | blueprint implementasi: model data, fallback chain, laporan ber-hash, roadmap 10 minggu |
 | [docs/LIMITS.md](docs/LIMITS.md) | apa yang **tidak** diperiksa, dan kenapa itu justru penting |
 | [docs/WHAT-DIDNT-WORK.md](docs/WHAT-DIDNT-WORK.md) | 7 hipotesis yang salah, dengan output nyata yang membantahnya |
-| [docs/TESTING.md](docs/TESTING.md) | ujian yang benar-benar dijalankan: 170 test, 18 kasus CLI manual, dan 3 hal yang **tidak** lulus |
+| [docs/TESTING.md](docs/TESTING.md) | ujian yang benar-benar dijalankan: 191 test, 18 kasus CLI manual, dan 3 hal yang **tidak** lulus |
 
 ## Fixture — mana yang nyata, mana yang sintetis
 
@@ -173,7 +173,8 @@ Contoh keluaran nyata ada di `docs/FINDINGS.md` §5 (studi kasus RedmiBook).
 - v0.2: keyboard phantom-repeat (KEY-001, KEY-004) ← **sudah jalan**
 - v0.3: identitas storage — kapasitas drive vs tabel pabrik (STO-004) ← **sudah jalan**
 - v0.4: laporan menyebut bagian yang **belum** diperiksa + `--require-complete` ← **sudah jalan**
-- v0.5: kondisi storage — SMART: jam pakai, write total, sektor rusak (butuh hak admin)
+- v0.5: keandalan sistem (Event Log: crash, WHEA, error disk, log dihapus) + layar (EDID: panel lebih baru dari BIOS, driver grafis) ← **sudah jalan**
+- v0.6: kondisi storage — SMART: jam pakai, write total, sektor rusak (butuh hak admin)
 
 ### Modul yang sudah menghasilkan temuan
 
@@ -185,6 +186,8 @@ Contoh keluaran nyata ada di `docs/FINDINGS.md` §5 (studi kasus RedmiBook).
 | `storage` | STO-004 (kapasitas drive vs konfigurasi pabrik, tabel dikurasi + URL sumber) | jalan, tanpa admin |
 | `storage` | STO-001..003, STO-005 | belum (SMART butuh admin; STO-005 butuh tabel kelas drive) |
 | `input` | KEY-001 (phantom repeat), KEY-004 (tombol mati, hanya sesi `--guided`) | jalan; KEY-002/003 belum |
+| `stability` | STB-001..005 (mati mendadak, error hardware WHEA, error disk, log sistem dihapus, cakupan log) | jalan, tanpa admin (Event Log `System`) |
+| `display` | DSP-001 (panel dibuat setelah BIOS → kemungkinan diganti), DSP-002 (driver grafis belum terpasang) | jalan, tanpa admin (EDID `WmiMonitorID`) |
 
 ## Cara kerja laporan ber-digest
 

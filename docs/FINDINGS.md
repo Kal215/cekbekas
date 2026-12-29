@@ -473,6 +473,9 @@ Per 2026-12-11, yang **sudah jalan dan teruji di mesin nyata**:
 | `input --record/--trace` | ✅ jalan | rekaman teks TSV, bisa dianalisis ulang |
 | `input --save` | ✅ jalan | hasil rekaman bisa dikirim/di-commit sebagai bukti |
 | `STO-004` kapasitas drive | ✅ jalan | tanpa admin; tabel pabrik dikurasi + URL sumber tercetak |
+| `STB-001..005` keandalan sistem | ✅ jalan | Event Log `System`, tanpa admin; crash, WHEA, error disk, log dihapus, cakupan log |
+| `DSP-001` panel lebih baru dari BIOS | ✅ jalan | EDID `WmiMonitorID` + tanggal BIOS, tanpa admin |
+| `DSP-002` driver grafis belum terpasang | ✅ jalan | `Win32_VideoController.Name` |
 
 Belum:
 
@@ -489,6 +492,97 @@ Urutan kalau dilanjutkan: `FIR-003/004` (kerja data) → `STO-001..003` (butuh a
 → `STO-005` (butuh tabel kelas drive). `KEY-002/003` sengaja ditaruh belakang: keduanya
 paling rawan salah tuduh dan nilainya lebih kecil dibanding dua temuan pertama.
 
-Yang **tidak** dikerjakan: display, thermal, stress test. Bukan karena tidak
-mungkin, tapi karena hasilnya tidak bisa dipertanggungjawabkan dalam 5 menit di
-meja penjual — dan itu melanggar aturan `how_to_verify`.
+Yang **tidak** dikerjakan: dead pixel/backlight bleed, kualitas panel (TN dari
+IPS), thermal, stress test. Bukan karena tidak mungkin, tapi karena hasilnya
+tidak bisa dipertanggungjawabkan dalam 5 menit di meja penjual — dan itu
+melanggar aturan `how_to_verify`. Yang **bisa** dikerjakan dari display —
+tanggal produksi panel (EDID) — sudah masuk `DSP-001`.
+
+---
+
+## 10. KEANDALAN SISTEM (EVENT LOG) — `STB-*`
+
+Sumber: log `System` Windows via `Get-WinEvent` — **tanpa admin**.
+Terbaca di mesin referensi: 5.133 kejadian sejak 2026-08-30 (sama dengan tanggal instal OS).
+
+Kenapa modul ini ada: riwayat crash, error hardware, error disk, dan **jejak
+log yang dihapus** tidak muncul di WMI mana pun. Penjual yang mau menyembunyikan
+riwayat crash bisa menghapus log — tetapi penghapusan itu sendiri tercatat
+(`EventLog` 104).
+
+### STB-001 — Unit pernah mati mendadak
+- **Klaim:** "Windows mencatat N kali unit mati tanpa shutdown bersih (terakhir …)."
+- **Bukti:** `Microsoft-Windows-Kernel-Power` id 41 dan `EventLog` id 6008.
+  Keduanya sering tercatat berpasangan untuk satu insiden, jadi jumlahnya
+  diambil `max(41, 6008)` — **bukan** dijumlahkan.
+- **Severity:** `Notice` bila ≥1, `Warn` bila ≥5. Keyakinan `Medium`.
+- **Verifikasi manual:** Event Viewer → Windows Logs → System → Filter Current
+  Log → Event ID `41,6008`.
+- **Risiko positif palsu:** baterai habis sampai mati total, charger/kabel
+  longgar, reset paksa (tombol power ditahan), BSOD karena driver.
+
+### STB-002 — Error hardware tercatat
+- **Klaim:** "Log sistem mencatat N kejadian error hardware (WHEA-Logger 17/18/19)."
+- **Bukti:** provider `Microsoft-Windows-WHEA-Logger` id 17/18/19.
+- **Severity:** `Warn`, keyakinan `Medium`.
+- **Verifikasi manual:** Event Viewer → System → Filter → Source
+  `Microsoft-Windows-WHEA-Logger`.
+- **Risiko positif palsu:** WHEA juga mencatat error **dikoreksi** dari driver/
+  firmware yang belum stabil; overclock/undervolt juga memunculkannya.
+
+### STB-003 — Error baca/tulis disk tercatat
+- **Klaim:** "Log sistem mencatat N kejadian error disk (provider `disk` 7/51/153)."
+- **Severity:** `Warn`, keyakinan `Medium`.
+- **Verifikasi manual:** Event Viewer → System → Filter → Source `disk`.
+- **Risiko positif palsu:** kabel SATA longgar, perubahan mode AHCI.
+
+### STB-004 — Log sistem pernah dihapus
+- **Klaim:** "Log sistem dihapus pada [tanggal] (EventLog 104)."
+- **Bukti:** `EventLog` id 104, dibandingkan dengan tanggal instal OS.
+- **Severity:** `Notice` (`Low`) bila tanggal hapus ≤ tanggal instal OS
+  (wajar: instal ulang); `Warn` (`Medium`) bila **setelah** instal OS.
+- **Verifikasi manual:** Event Viewer → System → Filter → Event ID `104`.
+- **Risiko positif palsu:** Windows Reset, instal ulang, alat pembersih log.
+
+### STB-005 — Log tidak mencakup sejak Windows terpasang
+- **Klaim:** "Kejadian tertua di log [tanggal] — N bulan setelah Windows terpasang."
+- **Severity:** `Notice`, keyakinan `Low`. Ambang: >1 bulan.
+- **Verifikasi manual:** `Get-WinEvent -LogName System -Oldest -MaxEvents 1`
+  vs `systeminfo` → Original Install Date.
+- **Risiko positif palsu:** log `System` punya ukuran maksimum dan berputar saat
+  penuh — unit lama bisa kehilangan kejadian paling tua.
+
+---
+
+## 11. LAYAR / PANEL — `DSP-*`
+
+Sumber: EDID panel via `WmiMonitorID` (pabrikan, kode produk, tahun + minggu
+produksi) dan `Win32_VideoController.Name` — **tanpa admin**.
+Terbaca di mesin referensi: `BOE 09EF`, tahun 2020 minggu 53, adapter
+`Intel(R) UHD Graphics`.
+
+### DSP-001 — Panel dibuat setelah BIOS unit ini dirilis
+- **Klaim:** "Panel (EDID …) diproduksi [bulan] — N bulan setelah BIOS dirilis."
+- **Bukti:** EDID `YearOfManufacture`/`WeekOfManufacture` vs `Win32_BIOS.ReleaseDate`.
+  Minggu → bulan didekati `((week-1)/4)+1`, dijepit 1..=12.
+- **Severity:** `Notice`, keyakinan `Medium` (dua sumber: EDID + SMBIOS).
+- **Verifikasi manual:** `Get-CimInstance -Namespace root/wmi -ClassName
+  WmiMonitorID` → `YearOfManufacture`, `WeekOfManufacture`; bandingkan dengan
+  `wmic bios get releasedate`. Atau baca label di kabel fleksibel panel.
+- **Risiko positif palsu:** BIOS yang di-update belakangan punya tanggal lebih
+  baru; panel yang tahun produksinya tidak diisi/tidak akurat; layar pecah lalu
+  diganti adalah perbaikan yang sah, bukan penipuan.
+- **Catatan:** panel yang lebih tua dari BIOS adalah normal (dibuat sebelum
+  perakitan) — tidak pernah dilaporkan.
+
+### DSP-002 — Driver grafis belum terpasang
+- **Klaim:** "Adapter grafis yang aktif adalah 'Microsoft Basic Display Adapter'."
+- **Bukti:** `Win32_VideoController.Name`.
+- **Severity:** `Notice`, keyakinan `Low`.
+- **Verifikasi manual:** Device Manager → Display adapters.
+- **Risiko positif palsu:** instal ulang OS baru selesai; driver bentrok setelah
+  update.
+
+### Yang tetap **tidak** dikerjakan di display
+Dead pixel, backlight bleed, dan **kualitas panel** (TN dari IPS) tetap tidak
+bisa diperiksa dari data ini — butuh tes visual atau datasheet panel.

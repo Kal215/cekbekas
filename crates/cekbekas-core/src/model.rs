@@ -111,6 +111,8 @@ pub enum ModuleId {
     Firmware,
     Identity,
     Input,
+    Stability,
+    Display,
 }
 
 impl ModuleId {
@@ -122,6 +124,8 @@ impl ModuleId {
             Self::Firmware => "firmware",
             Self::Identity => "identity",
             Self::Input => "input",
+            Self::Stability => "stability",
+            Self::Display => "display",
         }
     }
 
@@ -134,6 +138,8 @@ impl ModuleId {
             Self::Firmware => "FIR",
             Self::Identity => "IDN",
             Self::Input => "KEY",
+            Self::Stability => "STB",
+            Self::Display => "DSP",
         }
     }
 
@@ -149,6 +155,8 @@ impl ModuleId {
             "FIR" => Some(Self::Firmware),
             "IDN" => Some(Self::Identity),
             "KEY" => Some(Self::Input),
+            "STB" => Some(Self::Stability),
+            "DSP" => Some(Self::Display),
             _ => None,
         }
     }

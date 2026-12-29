@@ -14,11 +14,15 @@
 use crate::report::{Machine, ModuleSection, Report};
 use cekbekas_core::model::{ModuleId, ModuleReport, ModuleStatus};
 use cekbekas_core::rules::battery::{self, BatteryContext};
+use cekbekas_core::rules::display;
 use cekbekas_core::rules::firmware::{self, FirmwareInfo, SecureBoot};
 use cekbekas_core::rules::identity::{self, Date, IdentityContext, IdentityInfo, MemoryModule};
+use cekbekas_core::rules::stability;
 use cekbekas_core::rules::storage::{self, StorageContext};
 use cekbekas_core::sources::battery_report;
 use cekbekas_core::sources::disk;
+use cekbekas_core::sources::edid;
+use cekbekas_core::sources::eventlog;
 use std::collections::HashMap;
 use std::process::{Command, ExitCode};
 
@@ -78,6 +82,8 @@ pub fn run_all(args: &[String]) -> ExitCode {
         identity_probe(&probe, &machine),
         firmware_probe(&probe),
         storage_probe(&probe),
+        stability_probe(&probe, &machine),
+        display_probe(&probe, &machine),
     ];
     // Modul yang sumbernya belum bisa dibaca tanpa admin tetap ditampilkan
     // supaya pembaca tahu apa yang **tidak** diperiksa, bukan mengira bersih.
@@ -334,6 +340,45 @@ for ($i = 0; $i -lt $drives.Count; $i++) {
   if ($p) { P "disk.$i.bus_type" $p.BusType }
   P "disk.$i.interface" $d.InterfaceType
 }
+
+# Riwayat keandalan dari Event Log System — terbaca tanpa admin.
+# Kejadian dicari per provider+id karena banyak provider memakai id yang sama.
+function EvStat($providers, $ids) {
+  $ev = @(Get-WinEvent -FilterHashtable @{ LogName='System'; ProviderName=$providers; Id=$ids } -MaxEvents 200)
+  if ($ev.Count -eq 0) { return @(0, '') }
+  return @($ev.Count, $ev[0].TimeCreated.ToString('yyyy-MM-dd'))
+}
+$oldest = Get-WinEvent -LogName System -Oldest -MaxEvents 1
+if ($oldest) { P 'stb.oldest' $oldest.TimeCreated.ToString('yyyy-MM-dd') }
+$syslog = Get-WinEvent -ListLog System
+if ($syslog) { P 'stb.record_count' $syslog.RecordCount }
+$kp = EvStat @('Microsoft-Windows-Kernel-Power') @(41)
+P 'stb.kp41' $kp[0]; if ($kp[1]) { P 'stb.kp41_latest' $kp[1] }
+$e6008 = EvStat @('EventLog') @(6008)
+P 'stb.ev6008' $e6008[0]; if ($e6008[1]) { P 'stb.ev6008_latest' $e6008[1] }
+$whea = EvStat @('Microsoft-Windows-WHEA-Logger') @(17,18,19)
+P 'stb.whea' $whea[0]; if ($whea[1]) { P 'stb.whea_latest' $whea[1] }
+$dsk = EvStat @('disk') @(7,51,153)
+P 'stb.diskerr' $dsk[0]; if ($dsk[1]) { P 'stb.diskerr_latest' $dsk[1] }
+$clr = EvStat @('EventLog') @(104)
+P 'stb.log_cleared' $clr[0]; if ($clr[1]) { P 'stb.log_cleared_latest' $clr[1] }
+
+# EDID panel layar (WmiMonitorID) — juga tanpa admin.
+$mons = @(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorID | Where-Object { $_.Active })
+$mi = 0
+foreach ($m in $mons) {
+  $mfr = -join ($m.ManufacturerName | Where-Object { $_ -ne 0 } | ForEach-Object { [char]$_ })
+  $prod = -join ($m.ProductCodeID | Where-Object { $_ -ne 0 } | ForEach-Object { [char]$_ })
+  $ser = -join ($m.SerialNumberID | Where-Object { $_ -ne 0 } | ForEach-Object { [char]$_ })
+  P "dsp.$mi.mfr" $mfr
+  P "dsp.$mi.product" $prod
+  P "dsp.$mi.serial" $ser
+  P "dsp.$mi.year" $m.YearOfManufacture
+  P "dsp.$mi.week" $m.WeekOfManufacture
+  $mi++
+}
+$vc = Get-CimInstance Win32_VideoController | Select-Object -First 1
+P 'gpu.name' $vc.Name
 "#
 }
 
@@ -440,6 +485,92 @@ fn firmware_probe(probe: &MachineProbe) -> ModuleSection {
         }
     };
     ModuleSection::from_report(&ModuleReport::new(ModuleId::Firmware, status, findings))
+}
+
+/// Modul keandalan: riwayat crash/error dari Event Log `System`.
+///
+/// Terbaca tanpa admin. Kalau log-nya sendiri tidak terbaca (`oldest_event`
+/// kosong), status dilaporkan `Unavailable` — bukan "bersih". Perbedaan itu
+/// penting: "tidak ada crash" dan "tidak bisa melihat log" adalah dua hal
+/// berbeda, dan hanya salah satunya yang membuat pembeli tenang.
+fn stability_probe(probe: &MachineProbe, machine: &Machine) -> ModuleSection {
+    let info = eventlog::from_probe(&probe.values);
+    if info.oldest_event.is_none() {
+        return ModuleSection::from_report(&ModuleReport::new(
+            ModuleId::Stability,
+            ModuleStatus::Unavailable {
+                reason: "log System tidak terbaca (event log kosong atau tidak diizinkan)"
+                    .to_string(),
+            },
+            Vec::new(),
+        ));
+    }
+
+    let findings = stability::evaluate(
+        &info,
+        if machine.os_install_date.is_empty() {
+            None
+        } else {
+            Some(machine.os_install_date.as_str())
+        },
+    );
+
+    let scope = format!(
+        "{} kejadian sejak {}; mati mendadak {}, error hardware {}, error disk {}, log dihapus {}",
+        info.record_count.unwrap_or(0),
+        info.oldest_event.as_deref().unwrap_or("?"),
+        info.unexpected_shutdowns(),
+        info.hardware_errors,
+        info.disk_errors,
+        info.log_cleared,
+    );
+
+    ModuleSection::from_report(&ModuleReport::new(
+        ModuleId::Stability,
+        ModuleStatus::Ok,
+        findings,
+    ))
+    .with_scope("log_system", scope)
+}
+
+/// Modul layar: identitas panel dari EDID dan adapter grafis.
+fn display_probe(probe: &MachineProbe, machine: &Machine) -> ModuleSection {
+    let info = edid::from_probe(&probe.values);
+    if info.monitors.is_empty() {
+        return ModuleSection::from_report(&ModuleReport::new(
+            ModuleId::Display,
+            ModuleStatus::Unavailable {
+                reason: "EDID panel tidak terbaca dari WMI (WmiMonitorID kosong)".to_string(),
+            },
+            Vec::new(),
+        ));
+    }
+
+    let findings = display::evaluate(
+        &info,
+        if machine.bios_date.is_empty() {
+            None
+        } else {
+            Some(machine.bios_date.as_str())
+        },
+    );
+
+    let labels = info
+        .monitors
+        .iter()
+        .map(edid::Monitor::label)
+        .collect::<Vec<_>>()
+        .join("; ");
+    let mut section = ModuleSection::from_report(&ModuleReport::new(
+        ModuleId::Display,
+        ModuleStatus::Ok,
+        findings,
+    ))
+    .with_scope("panel", labels);
+    if let Some(g) = &info.gpu {
+        section = section.with_scope("adapter_grafis", g.clone());
+    }
+    section
 }
 
 /// Modul storage: yang bisa diperiksa tanpa admin, dan yang tidak.

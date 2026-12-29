@@ -27,7 +27,7 @@ use crate::model::{Confidence, Evidence, Finding, ModuleId};
 pub const PRODUCIBLE: &[&str] = &[
     "BAT-001", "BAT-002", "BAT-003", "BAT-004", "BAT-005", "BAT-006", "IDN-001", "IDN-002",
     "IDN-004", "IDN-005", "IDN-006", "IDN-007", "FIR-002", "FIR-005", "STO-004", "KEY-001",
-    "KEY-004",
+    "KEY-004", "STB-001", "STB-002", "STB-003", "STB-004", "STB-005", "DSP-001", "DSP-002",
 ];
 
 /// Apakah `id` bisa dihasilkan oleh kode saat ini.
@@ -117,6 +117,18 @@ pub const PATTERNS: &[Correlation] = &[
                      ikut turun, jadi bukan sekadar angka yang salah kalibrasi.",
         confidence: Confidence::High,
         anchor: "BAT-003",
+    },
+    Correlation {
+        // Dua sumber berbeda yang sepakat: Edisi Windows diinstal ulang jauh
+        // setelah BIOS, dan log Sistem pernah dihapus. Yang kedua menjelaskan
+        // kenapa riwayat crash sebelum tanggal itu tidak bisa diperiksa —
+        // dan itu bukan karena tool-nya gagal membacanya.
+        requires: &["STB-004", "IDN-001"],
+        conclusion: "Log sistem pernah dihapus dan Windows dipasang ulang jauh setelah \
+                     BIOS: riwayat unit sebelum tanggal itu memang tidak tersedia — \
+                     pola unit yang disiapkan ulang sebelum dijual.",
+        confidence: Confidence::Medium,
+        anchor: "STB-004",
     },
 ];
 
